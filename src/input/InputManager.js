@@ -1,21 +1,25 @@
 import { CameraInput } from "./CameraInput.js";
+import { Ld2450SensorInput } from "./Ld2450SensorInput.js";
 import { PointerInput } from "./PointerInput.js";
 
 const CAMERA_MOVEMENT_DEADBAND_MIN_PX = 28;
 const CAMERA_MOVEMENT_DEADBAND_RATIO = 0.035;
 
 export class InputManager {
-  constructor(canvas, videoElement, statusElement) {
+  constructor(canvas, videoElement, statusElement, sensorStatusElement) {
     this.canvas = canvas;
     this.videoElement = videoElement;
     this.statusElement = statusElement;
     this.pointer = new PointerInput(canvas);
     this.camera = null;
     this.cameraEnabled = false;
+    this.sensor = new Ld2450SensorInput(sensorStatusElement);
+    this.sensorEnabled = false;
     this.previousPosition = null;
     this.previousProvider = null;
     this.cameraPositions = new Map();
     this.cameraMovementAnchors = new Map();
+    this.sensorPositions = new Map();
     this.lastCameraVisitorCount = null;
   }
 
@@ -45,6 +49,23 @@ export class InputManager {
     this.cameraMovementAnchors.clear();
   }
 
+  startSensor() {
+    const started = this.sensor.start();
+    this.sensorEnabled = started;
+    this.previousPosition = null;
+    this.previousProvider = null;
+    this.sensorPositions.clear();
+    return started;
+  }
+
+  stopSensor() {
+    this.sensorEnabled = false;
+    this.sensor.stop();
+    this.previousPosition = null;
+    this.previousProvider = null;
+    this.sensorPositions.clear();
+  }
+
   update() {
     const rect = this.canvas.getBoundingClientRect();
     const pointerState = this.pointer.read();
@@ -52,7 +73,59 @@ export class InputManager {
     let provider = "pointer";
     let visitors = [];
 
-    if (this.cameraEnabled && this.camera) {
+    const sensorState = this.sensorEnabled ? this.sensor.read() : null;
+    if (
+      sensorState?.active &&
+      sensorState.tracks.length > 0 &&
+      rect.width &&
+      rect.height
+    ) {
+      const providerChanged = this.previousProvider !== "sensor";
+      visitors = sensorState.tracks.map(track => {
+        const normX = Math.max(0, Math.min(1, track.x / sensorState.room.width));
+        const normY = 1 - Math.max(0, Math.min(1, track.y / sensorState.room.depth));
+        const x = rect.left + normX * rect.width;
+        const y = rect.top + normY * rect.height;
+        const id = `ld2450:${track.slot}`;
+        const previous = this.sensorPositions.get(id);
+        const speed = previous ? Math.hypot(x - previous.x, y - previous.y) : 0;
+        const moved = providerChanged || !previous || speed > 0.5;
+
+        this.sensorPositions.set(id, { x, y });
+        return {
+          id,
+          x,
+          y,
+          active: true,
+          moved,
+          speed,
+          action: false,
+          source: "ld2450"
+        };
+      });
+
+      const activeIds = new Set(visitors.map(visitor => visitor.id));
+      for (const id of this.sensorPositions.keys()) {
+        if (!activeIds.has(id)) this.sensorPositions.delete(id);
+      }
+
+      const primaryVisitor = visitors[0];
+      providerState = {
+        normX: (primaryVisitor.x - rect.left) / rect.width,
+        normY: (primaryVisitor.y - rect.top) / rect.height,
+        active: true,
+        moved: primaryVisitor.moved,
+        pressed: false
+      };
+      provider = "sensor";
+      this.cameraPositions.clear();
+      this.cameraMovementAnchors.clear();
+      this.lastCameraVisitorCount = null;
+    } else {
+      this.sensorPositions.clear();
+    }
+
+    if (provider !== "sensor" && this.cameraEnabled && this.camera) {
       this.camera.update();
       const cameraVisitors = this.camera.getVisitors()
         .filter(visitor => visitor.active);
@@ -156,6 +229,7 @@ export class InputManager {
     let speed = Math.hypot(dx, dy);
 
     if (provider === "pointer") {
+      this.sensorPositions.clear();
       this.cameraPositions.clear();
       this.cameraMovementAnchors.clear();
       this.lastCameraVisitorCount = null;

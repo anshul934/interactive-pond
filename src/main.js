@@ -7,7 +7,10 @@ const cameraVideo = document.getElementById("cameraVideo");
 const cameraStatus = document.getElementById("cameraStatus");
 const cameraButton = document.getElementById("cameraToggleBtn");
 const cameraIcon = document.getElementById("cameraToggleIcon");
-const input = new InputManager(canvas, cameraVideo, cameraStatus);
+const sensorStatus = document.getElementById("sensorStatus");
+const sensorButton = document.getElementById("sensorToggleBtn");
+const sensorIcon = document.getElementById("sensorToggleIcon");
+const input = new InputManager(canvas, cameraVideo, cameraStatus, sensorStatus);
 
 createPondSimulation(THREE, input);
 
@@ -53,6 +56,25 @@ cameraButton.addEventListener("click", async () => {
   }
 });
 
+sensorButton.addEventListener("click", () => {
+  if (input.sensorEnabled) {
+    input.stopSensor();
+    sensorButton.title = "Enable LD2450 sensor input";
+    sensorButton.setAttribute("aria-label", "Enable LD2450 sensor input");
+    sensorButton.classList.remove("active");
+    sensorIcon.className = "fa-solid fa-tower-broadcast text-sm";
+    return;
+  }
+
+  if (input.startSensor()) {
+    sensorButton.title = "Disable LD2450 sensor input";
+    sensorButton.setAttribute("aria-label", "Disable LD2450 sensor input");
+    sensorButton.classList.add("active");
+    sensorIcon.className = "fa-solid fa-tower-broadcast text-sm text-cyan-300";
+  }
+});
+
 window.addEventListener("beforeunload", () => {
   input.stopCamera();
+  input.stopSensor();
 });

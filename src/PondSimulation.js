@@ -333,7 +333,7 @@ export function createPondSimulation(THREE, input) {
       function updateHandVisuals(visitors, dt) {
         const activeIds = new Set();
         visitors.forEach(v => {
-          if (!v.active) return;
+          if (!v.active || v.source === 'ld2450') return;
           activeIds.add(v.id);
           let s = handVisualStates.get(v.id);
           if (!s) {
@@ -1974,6 +1974,17 @@ export function createPondSimulation(THREE, input) {
 
         visitors.forEach(visitor => {
           if (!visitor.active) return;
+          if (visitor.source === 'ld2450') {
+            handShadowCtx.setTransform(1, 0, 0, 1, 0, 0);
+            handShadowCtx.clearRect(0, 0, handShadowCanvas.width, handShadowCanvas.height);
+            handShadowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            handShadowCtx.fillStyle = '#000000';
+            handShadowCtx.beginPath();
+            handShadowCtx.ellipse(visitor.x, visitor.y, 12, 5, 0, 0, Math.PI * 2);
+            handShadowCtx.fill();
+            compositeHandLayer(ctx, 0.72, 1.5);
+            return;
+          }
           const dip = handVisualStates.get(visitor.id)?.dip ?? (visitor.dipped ? 1 : 0);
           const h = 1 - dip;                          // 1 = hovering, 0 = in the water
           const ox = 4 + 22 * h, oy = 5 + 28 * h;     // hovering shadow sits further away
