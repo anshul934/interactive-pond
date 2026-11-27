@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { createPondSimulation } from "./PondSimulation.js";
 import { InputManager } from "./input/InputManager.js";
+import { RadarPreview } from "./input/RadarPreview.js";
 
 const canvas = document.getElementById("webglCanvas");
 const cameraVideo = document.getElementById("cameraVideo");
@@ -10,7 +11,14 @@ const cameraIcon = document.getElementById("cameraToggleIcon");
 const sensorStatus = document.getElementById("sensorStatus");
 const sensorButton = document.getElementById("sensorToggleBtn");
 const sensorIcon = document.getElementById("sensorToggleIcon");
+const radarPreview = new RadarPreview(
+  document.getElementById("radarPreviewCanvas"),
+  document.getElementById("radarPreviewStatus")
+);
 const input = new InputManager(canvas, cameraVideo, cameraStatus, sensorStatus);
+const radarPreviewTimer = window.setInterval(() => {
+  radarPreview.update(input.sensor);
+}, 100);
 
 createPondSimulation(THREE, input);
 
@@ -75,6 +83,7 @@ sensorButton.addEventListener("click", () => {
 });
 
 window.addEventListener("beforeunload", () => {
+  window.clearInterval(radarPreviewTimer);
   input.stopCamera();
   input.stopSensor();
 });

@@ -1,0 +1,15 @@
+{
+	"folders": [
+		{
+			"path": "../.."
+		},
+		{
+			"path": "../../../roomsense"
+		},
+		{
+			"name": "test_esp",
+			"path": "../../../Documents/PlatformIO/Projects/test_esp"
+		}
+	],
+	"settings": {}
+}

@@ -82,11 +82,11 @@ export class InputManager {
     ) {
       const providerChanged = this.previousProvider !== "sensor";
       visitors = sensorState.tracks.map(track => {
-        const normX = Math.max(0, Math.min(1, track.x / sensorState.room.width));
-        const normY = 1 - Math.max(0, Math.min(1, track.y / sensorState.room.depth));
+        const normX = Math.max(0, Math.min(1, track.nx));
+        const normY = 1 - Math.max(0, Math.min(1, track.ny));
         const x = rect.left + normX * rect.width;
         const y = rect.top + normY * rect.height;
-        const id = `ld2450:${track.slot}`;
+        const id = `roomsense:ld2450:${track.slot}`;
         const previous = this.sensorPositions.get(id);
         const speed = previous ? Math.hypot(x - previous.x, y - previous.y) : 0;
         const moved = providerChanged || !previous || speed > 0.5;

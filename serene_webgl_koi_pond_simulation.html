@@ -85,8 +85,43 @@
       text-transform: uppercase;
       pointer-events: none;
     }
+    .radar-preview {
+      position: fixed;
+      left: 1rem;
+      bottom: 1rem;
+      z-index: 20;
+      width: clamp(150px, 18vw, 220px);
+      padding: 9px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 12px;
+      background: rgba(3, 10, 15, 0.72);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      pointer-events: none;
+    }
+    .radar-preview-title {
+      margin: 0 0 6px;
+      color: rgba(207, 250, 254, 0.86);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .radar-preview canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 6px;
+    }
+    .radar-preview-status {
+      margin-top: 5px;
+      color: rgba(226, 232, 240, 0.72);
+      font-size: 9px;
+    }
     @media (max-width: 640px) {
       .camera-preview { right: 0.65rem; bottom: 0.65rem; width: 124px; }
+      .radar-preview { left: 0.65rem; bottom: 0.65rem; width: 150px; }
     }
     .font-cinzel {
       font-family: 'Cinzel', serif;
@@ -136,6 +171,11 @@
     <video id="cameraVideo" aria-hidden="true" playsinline muted></video>
     <span class="camera-preview-label">Camera preview</span>
   </div>
+  <aside class="radar-preview" aria-label="Radar preview">
+    <h2 class="radar-preview-title">Radar preview</h2>
+    <canvas id="radarPreviewCanvas" width="240" height="140" aria-label="Room map with radar tracks"></canvas>
+    <div id="radarPreviewStatus" class="radar-preview-status">Sensor off</div>
+  </aside>
 
   <!-- Top Header Overlay -->
   <header class="absolute top-0 left-0 right-0 p-4 md:p-6 flex justify-end items-center z-20 pointer-events-none">
