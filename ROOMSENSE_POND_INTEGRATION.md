@@ -17,9 +17,8 @@ or a room sensor. It receives a normalised visitor position and movement
 information, then updates koi targets, ripples, lily pads and visual effects.
 
 **Current state:** the pond sensor toggle connects to the local RoomSense
-WebSocket and uses live LD2450 tracks. The RoomSense hub reads the radar
-forwarded by the ESP32 on COM4; the ESP32-to-PC serial stream must contain the
-LD2450's raw bytes.
+WebSocket and uses live LD2450 tracks. The ESP32 creates the `RoomSense`
+access point and sends raw LD2450 bytes to RoomSense over TCP.
 
 ---
 
@@ -29,12 +28,12 @@ LD2450's raw bytes.
   ┌──────────────┐
   │ LD2450 radar │  room position
   └──────┬───────┘
-         │ radar serial data
+         │ radar UART
          v
-  ┌──────────────┐
-  │ ESP32 / COM4 │  forwards raw LD2450 bytes
-  └──────┬───────┘
-         │ USB serial
+  ┌────────────────────────┐
+  │ ESP32 AP + TCP server  │  192.168.4.1:9001
+  └───────────┬────────────┘
+              │ Wi-Fi / TCP
          v
 ┌─────────────────┐
 │    RoomSense    │
@@ -78,7 +77,7 @@ use those values instead of assuming the current demo room is exactly
 
 ### RoomSense side
 
-- The Python hub reads radar serial data.
+- The Python hub reads radar data over TCP or serial.
 - The fusion layer converts sensor readings into one room-state message.
 - The web output sends a `hello` message when a client connects.
 - It then sends `state` messages containing tracks.
@@ -118,10 +117,10 @@ to take over again.
 ### Live flow
 
 ```text
-LD2450 --UART2 256000--> ESP32 --USB/COM4 115200--> RoomSense
-        raw LD2450 bytes forwarded unchanged
-                                           │
-                                           v
+LD2450 --UART2 256000--> ESP32 SoftAP --TCP 9001--> RoomSense
+                         192.168.4.1      raw bytes
+                                               │
+                                               v
 RoomSense parser, tracking and fusion
         │
         │ state.tracks[].nx / ny over localhost WebSocket
@@ -220,9 +219,9 @@ http://localhost:8000/serene_webgl_koi_pond_simulation.html
 
 For live RoomSense, first ensure `C:\Users\Atheesh\roomsense\config.json`
 uses the correct room dimensions and radar mounting position, with
-`radars[0].port` set to `COM4`, `wifi.enabled` set to `false`, and
-`auto_detect` set to `false`. The checked-in working config already selects
-COM4 and disables Wi-Fi sensing.
+`radars[0].transport` set to `tcp`, `tcp_host` to `192.168.4.1`,
+`tcp_port` to `9001`, and `wifi.enabled` set to `false`. The checked-in
+working config selects TCP and disables Wi-Fi sensing.
 
 ```powershell
 cd C:\Users\Atheesh\roomsense
@@ -238,8 +237,9 @@ dashboard: http://localhost:8080
 feed:      ws://localhost:8765
 ```
 
-The browser reconnects automatically if the hub restarts. WebSocket traffic
-between the two apps uses the PC's loopback interface and requires no Wi-Fi.
+The browser reconnects automatically if the hub restarts. Sensor traffic
+between the ESP32 and RoomSense uses the ESP32 Wi-Fi network; RoomSense-to-pond
+WebSocket traffic stays on the PC's loopback interface.
 
 
 ---

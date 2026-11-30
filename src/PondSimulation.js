@@ -2283,8 +2283,8 @@ export function createPondSimulation(THREE, input) {
 
         // Settings Drawer
         const drawer = document.getElementById('settingsDrawer');
-        document.getElementById('menuToggleBtn').addEventListener('click', () => drawer.classList.remove('translate-x-full'));
-        document.getElementById('closeSettingsBtn').addEventListener('click', () => drawer.classList.add('translate-x-full'));
+        document.getElementById('menuToggleBtn').addEventListener('click', () => drawer.classList.add('is-open'));
+        document.getElementById('closeSettingsBtn').addEventListener('click', () => drawer.classList.remove('is-open'));
 
         // Sound Toggle
         const soundBtn = document.getElementById('soundToggleBtn');
