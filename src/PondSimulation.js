@@ -1615,9 +1615,53 @@ export function createPondSimulation(THREE, input) {
         const feel = handDepthFeel(rock.x, rock.y);
         rock.bounceV -= 2.5;
         emitRipple(rock.x, rock.y, 1.6 * feel.ripple);
-        emitSplash([{ x: px, y: py }], 1500, 0, 0, 0.6 * feel.spray);
         playWaterSound('plop', 0.35);
         return true;
+      }
+
+      // Evenly spaced spots around a rock's edge, in the rock's own rotated frame
+      function ringSpotAroundRock(rock, i) {
+        const slots = 8;
+        const lap = Math.floor(i / slots);          // extra fish form an outer ring
+        const a = (i % slots) / slots * Math.PI * 2 + lap * 0.4;
+        const margin = 26 + lap * 20;
+        const lx = Math.cos(a) * (rock.r + margin);
+        const ly = Math.sin(a) * (rock.r * rock.squash + margin);
+        const c = Math.cos(rock.rotation), s = Math.sin(rock.rotation);
+        return { x: rock.x + lx * c - ly * s, y: rock.y + lx * s + ly * c, dipped: false };
+      }
+
+      // While a visitor is standing on a rock, koi slide around it, not under it
+      function pushFishOutOfRock(fish) {
+        for (const rock of rocks) {
+          if (!rock.occupied) continue;
+          const dx = fish.x - rock.x, dy = fish.y - rock.y;
+          const c = Math.cos(-rock.rotation), s = Math.sin(-rock.rotation);
+          const lx = dx * c - dy * s, ly = dx * s + dy * c;
+          const a = rock.r * 1.15, b = rock.r * rock.squash * 1.15;
+          const k = Math.hypot(lx / a, ly / b);
+          if (k >= 1) continue;
+
+          // snap to the rock's edge
+          const nlx = k < 0.001 ? a : lx / k;
+          const nly = k < 0.001 ? 0 : ly / k;
+          const cr = Math.cos(rock.rotation), sr = Math.sin(rock.rotation);
+          fish.x = rock.x + nlx * cr - nly * sr;
+          fish.y = rock.y + nlx * sr + nly * cr;
+
+          // turn along the edge, in whichever direction is closest to its heading
+          let tangent = Math.atan2(fish.y - rock.y, fish.x - rock.x) + Math.PI / 2;
+          let diff = tangent - fish.angle;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          if (Math.abs(diff) > Math.PI / 2) {
+            tangent += Math.PI;
+            diff = tangent - fish.angle;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+          }
+          fish.angle += diff * 0.25;
+        }
       }
 
       function updateRocks(dt) {
@@ -1974,6 +2018,8 @@ export function createPondSimulation(THREE, input) {
           if (this.y < -margin) this.y = window.innerHeight + margin;
           if (this.y > window.innerHeight + margin) this.y = -margin;
 
+          pushFishOutOfRock(this);
+
           // Spine Kinematics Propagation
           this.spine[0].x = this.x;
           this.spine[0].y = this.y;
@@ -2167,9 +2213,16 @@ export function createPondSimulation(THREE, input) {
         while (fishes.length > config.fishCount) fishes.pop();
       }
 
-      function assignVisitorTargets() {
+        function assignVisitorTargets() {
         fishes.forEach(fish => { fish.visitorTarget = null; });
+        rocks.forEach(rock => { rock.occupied = false; });
         if (foodPellets.some(food => !food.eaten) || idleVisitors.length === 0) return;
+
+        // A still visitor standing on a rock: koi circle its edge instead
+        idleVisitors.forEach(visitor => {
+          visitor.rock = rockAt(visitor.x, visitor.y);
+          if (visitor.rock) visitor.rock.occupied = true;
+        });
 
         const approachRadius = 480;
         const pairs = [];
@@ -2187,13 +2240,18 @@ export function createPondSimulation(THREE, input) {
         const assignmentsPerVisitor = new Map();
         pairs.forEach(({ fish, visitor }) => {
           if (assignedFish.has(fish)) return;
-          const spots = getVisitorFishSpots(visitor);
           const assignedCount = assignmentsPerVisitor.get(visitor.id) ?? 0;
-          const spot = spots[assignedCount % spots.length];
-          fish.visitorTarget = {
-            ...spot,
-            dipped: visitor.dipped ?? true
-          };
+
+          if (visitor.rock) {
+            fish.visitorTarget = ringSpotAroundRock(visitor.rock, assignedCount);
+          } else {
+            const spots = getVisitorFishSpots(visitor);
+            const spot = spots[assignedCount % spots.length];
+            fish.visitorTarget = {
+              ...spot,
+              dipped: visitor.dipped ?? true
+            };
+          }
           assignmentsPerVisitor.set(visitor.id, assignedCount + 1);
           assignedFish.add(fish);
         });
