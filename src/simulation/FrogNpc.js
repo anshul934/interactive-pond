@@ -6,6 +6,9 @@ const FROG_PUSH = 500;       // how hard ripples/waves shove the frog (px/s²)
 const FROG_SPRING = 7;       // pull back to its swim line
 const FROG_DAMPING = 2.6;    // lower = bouncier
 const FROG_MAX_DRIFT = 12;   // max px a wave can displace the frog
+const FROG_ROCK_SCALE = 1.15;     // covers the rock's lumpy outline (rock.r is the base radius)
+const FROG_ROCK_MARGIN = 10;      // extra clearance around the rock (px)
+const FROG_ROCK_LOOKAHEAD = 70;   // how far ahead it starts steering around a rock (px)
 
 export class FrogNpc {
   constructor() {
@@ -31,7 +34,8 @@ export class FrogNpc {
     this.swayVy = 0;
   }
 
-  update(dt, width, height, lilyPads, enabled, depthAt = () => 1) {
+  update(dt, width, height, lilyPads, enabled, depthAt = () => 1, rocks = []) {
+    this.rocks = rocks;
     // How "deep" the frog's current spot is: 1 = deep (full speed), lower = shallow (slower)
     const wade = 0.45 + 0.55 * depthAt(this.x, this.y);
 
@@ -134,9 +138,8 @@ export class FrogNpc {
       }
     }
 
-    if (this.state === "leaving") {
-      this.x += Math.cos(this.angle) * 135 * dt;
-      this.y += Math.sin(this.angle) * 135 * dt;
+      if (this.state === "leaving") {
+        this.moveTowards(Math.cos(this.angle) * 100, Math.sin(this.angle) * 100, 135, dt);
 
       if (
         this.x < -45 ||
@@ -225,9 +228,51 @@ export class FrogNpc {
   moveTowards(dx, dy, speed, dt) {
     const distance = Math.hypot(dx, dy);
     if (distance === 0) return;
+
+    const dir = this.steerAroundRocks(dx / distance, dy / distance);
+    this.angle = Math.atan2(dir.y, dir.x);
+
     const step = Math.min(distance, speed * dt);
-    this.x += (dx / distance) * step;
-    this.y += (dy / distance) * step;
+    this.x += dir.x * step;
+    this.y += dir.y * step;
+    this.pushOutOfRocks();
+  }
+
+  // Bends the desired heading away from rocks that are ahead of the frog.
+  steerAroundRocks(dirX, dirY) {
+    let sx = dirX, sy = dirY;
+    for (const rock of this.rocks ?? []) {
+      const ox = rock.x - this.x;
+      const oy = rock.y - this.y;
+      const od = Math.hypot(ox, oy);
+      const safe = rock.r * FROG_ROCK_SCALE + FROG_ROCK_MARGIN;
+      if (od < 0.001 || od > safe + FROG_ROCK_LOOKAHEAD) continue;
+      if ((ox * dirX + oy * dirY) / od < -0.2) continue;   // rock is behind us
+
+      const strength = clamp(1 - (od - safe) / FROG_ROCK_LOOKAHEAD, 0, 1);
+      // Slide along the side of the rock we are already heading past
+      const cross = dirX * oy - dirY * ox;
+      const px = cross > 0 ? dirY : -dirY;
+      const py = cross > 0 ? -dirX : dirX;
+      sx += px * strength * 2.2 - (ox / od) * strength * 0.8;
+      sy += py * strength * 2.2 - (oy / od) * strength * 0.8;
+    }
+    const len = Math.hypot(sx, sy) || 1;
+    return { x: sx / len, y: sy / len };
+  }
+
+  // Hard guarantee: the frog is never left inside a rock.
+  pushOutOfRocks() {
+    for (const rock of this.rocks ?? []) {
+      const dx = this.x - rock.x;
+      const dy = this.y - rock.y;
+      const d = Math.hypot(dx, dy) || 0.001;
+      const min = rock.r * FROG_ROCK_SCALE + FROG_ROCK_MARGIN * 0.5;
+      if (d < min) {
+        this.x = rock.x + (dx / d) * min;
+        this.y = rock.y + (dy / d) * min;
+      }
+    }
   }
 
   beginHop(from, to, nextState, rippleIntensity = 0.18, rippleOnLanding = false) {

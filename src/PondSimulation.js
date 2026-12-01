@@ -2513,7 +2513,7 @@ export function createPondSimulation(THREE, input) {
           const prevState = frog.state;
           const push = getWaterPush(frog.x, frog.y);
           frog.applyWaterPush(push.ax, push.ay, dt);
-          frog.update(dt, width, height, lilyPads, config.enableLilies, waterDepthAt);
+          frog.update(dt, width, height, lilyPads, config.enableLilies, waterDepthAt, rocks);
 
           // The pad reacts to the frog's weight, landing and jump-off
           const pad = frog.targetPad;
