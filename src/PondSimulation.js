@@ -89,6 +89,16 @@ export function createPondSimulation(THREE, input) {
       uwTexture.minFilter = THREE.LinearFilter;
       uwTexture.magFilter = THREE.LinearFilter;
       uwTexture.premultiplyAlpha = true;   // transparent canvas composites cleanly
+      // Rock silhouette canvas: sampled by the water shader for reflection + shadow
+      const rockCanvas = document.createElement('canvas');
+      rockCanvas.width = renderTargetWidth;
+      rockCanvas.height = renderTargetHeight;
+      const rockCtx = rockCanvas.getContext('2d');
+      const rockTexture = new THREE.CanvasTexture(rockCanvas);
+      rockTexture.minFilter = THREE.LinearFilter;
+      rockTexture.magFilter = THREE.LinearFilter;
+      rockTexture.premultiplyAlpha = true;
+      let rockReflDirty = true;
 
       // --------------------------------------------------------------------
       // 3. GPU WATER SHADER MATERIAL (HIGH-RES ANALYTIC VECTOR WAVES)
@@ -115,6 +125,7 @@ export function createPondSimulation(THREE, input) {
         varying vec2 vUv;
 
         uniform sampler2D uUnderwaterTexture;
+        uniform sampler2D uRockTexture;
         uniform vec2 uResolution;
         uniform float uTime;
         uniform float uFlowSpeed;
@@ -265,6 +276,25 @@ export function createPondSimulation(THREE, input) {
           vec3 underwaterColor = creature + column * (1.0 - uw.a);
 
           underwaterColor = mix(underwaterColor, uWaterBase, mix(0.08, 0.34, depth));
+          // ---- Stepping stones: soft shadow + wave-distorted reflection ----
+          vec2 px = 1.0 / uResolution;
+          vec2 reflUv = clamp(uv + vec2(0.0, 0.022) + normal.xy * 0.05, 0.001, 0.999);
+          vec4 rk = texture2D(uRockTexture, reflUv) * 0.4;
+          rk += texture2D(uRockTexture, clamp(reflUv + vec2( 5.0, 0.0) * px, 0.001, 0.999)) * 0.15;
+          rk += texture2D(uRockTexture, clamp(reflUv + vec2(-5.0, 0.0) * px, 0.001, 0.999)) * 0.15;
+          rk += texture2D(uRockTexture, clamp(reflUv + vec2(0.0,  5.0) * px, 0.001, 0.999)) * 0.15;
+          rk += texture2D(uRockTexture, clamp(reflUv + vec2(0.0, -5.0) * px, 0.001, 0.999)) * 0.15;
+
+          vec2 shUv = clamp(uv + vec2(-0.006, 0.010), 0.001, 0.999);
+          float sh = texture2D(uRockTexture, shUv).a * 0.3;
+          sh += texture2D(uRockTexture, clamp(shUv + vec2( 14.0, 0.0) * px, 0.001, 0.999)).a * 0.175;
+          sh += texture2D(uRockTexture, clamp(shUv + vec2(-14.0, 0.0) * px, 0.001, 0.999)).a * 0.175;
+          sh += texture2D(uRockTexture, clamp(shUv + vec2(0.0,  14.0) * px, 0.001, 0.999)).a * 0.175;
+          sh += texture2D(uRockTexture, clamp(shUv + vec2(0.0, -14.0) * px, 0.001, 0.999)).a * 0.175;
+
+          underwaterColor *= 1.0 - sh * 0.35;
+          float reflAmt = 0.38 * mix(0.75, 1.0, depth) * clamp(uReflectionIntensity, 0.2, 1.5);
+          underwaterColor = underwaterColor * (1.0 - rk.a * reflAmt) + rk.rgb * reflAmt;
 
           vec3 viewDir = vec3(0.0, 0.0, 1.0);
           vec3 lightDir = normalize(vec3(-0.4, 0.55, 0.75));
@@ -290,6 +320,7 @@ export function createPondSimulation(THREE, input) {
 
       const waterUniforms = {
         uUnderwaterTexture: { value: uwTexture },
+        uRockTexture: { value: rockTexture },
         uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
         uTime: { value: 0 },
         uFlowSpeed: { value: config.flowSpeed },
@@ -603,12 +634,14 @@ export function createPondSimulation(THREE, input) {
 
       function handlePointerAction(px, py) {
         if (config.interactionMode === 'ripple') {
+          if (bumpRocksAt(px, py)) return;   // tapped a stone
           const feel = handDepthFeel(px, py);
           emitRipple(px, py, 2.2 * feel.ripple);
           emitSplash([{ x: px, y: py }], 1800, 0, 0, 1.2 * feel.spray);
           playWaterSound('plop', 0.4);
           bumpLilyPadsAt(px, py);
         } else if (config.interactionMode === 'food') {
+          if (bumpRocksAt(px, py)) return;   // food can't land on a rock
           dropFoodPellet(px, py);
           playWaterSound('plop', 0.3);
           playWaterSound('plop', 0.2);
@@ -895,7 +928,7 @@ export function createPondSimulation(THREE, input) {
             const overlaps = lilyPads.some(pad => {
               const gap = (pad.radius < 30 || radius < 30) ? 10 : minGap;  // small pads may sit closer
               return Math.hypot(pad.x - x, pad.y - y) < pad.radius + radius + gap;
-            });
+            }) || rocks.some(rock => Math.hypot(rock.x - x, rock.y - y) < rock.r + radius + 14);
             if (!overlaps) { position = { x, y }; break; }
           }
 
@@ -1048,7 +1081,8 @@ export function createPondSimulation(THREE, input) {
         const flowerTarget = config.theme === 'night' ? 0.05 : config.theme === 'twilight' ? 0.6 : 1;
 
         resolveLilyPadCollisions(nowSec);
-
+        resolveLilyRockCollisions(nowSec);
+        
         lilyPads.forEach(pad => {
           const px = (pad.x / W - 0.5) * aspect;
           const py = 0.5 - pad.y / H;
@@ -1449,7 +1483,349 @@ export function createPondSimulation(THREE, input) {
 
         return { ax, ay };
       }
+      
+            // --------------------------------------------------------------------
+      // 5b. STEPPING STONES (mossy rocks forming a small crossing)
+      // --------------------------------------------------------------------
+      // nx/ny = position as a fraction of the screen, size = radius as a
+      // fraction of min(width, height). Edit this list to change the course.
+      const ROCK_LAYOUT = [
+        { nx: 0.300, ny: 0.580, size: 0.040 },
+        { nx: 0.385, ny: 0.505, size: 0.031 },
+        { nx: 0.465, ny: 0.545, size: 0.050 },
+        { nx: 0.560, ny: 0.470, size: 0.034 },
+        { nx: 0.645, ny: 0.505, size: 0.044 },
+        { nx: 0.725, ny: 0.430, size: 0.030 }
+      ];
+      const ROCK_PALETTES = [
+        { hi: '#a3a496', mid: '#76786d', lo: '#4a4c43', side: '#2c2e29' }, // grey granite
+        { hi: '#979a9e', mid: '#686b71', lo: '#42454b', side: '#27292d' }, // blue-grey slate
+        { hi: '#aaa28b', mid: '#7a7360', lo: '#4f4a3b', side: '#2d2a22' }  // warm sandstone
+      ];
+      const ALGAE_COLORS = ['#6c9a3e', '#4b7a36', '#86a84a', '#355f3a'];
+      const ROCK_DIM = { day: 0, twilight: 0.2, night: 0.5, moss: 0.08 };
+      let rocks = [];
 
+      function createRock(layout) {
+        const N = 20;
+        const p1 = Math.random() * 6.28, p2 = Math.random() * 6.28, p3 = Math.random() * 6.28;
+        const pts = [];
+        for (let i = 0; i < N; i++) {
+          const a = (i / N) * Math.PI * 2;
+          const k = 1 + 0.09 * Math.sin(2 * a + p1) + 0.06 * Math.sin(3 * a + p2) +
+            0.035 * Math.sin(5 * a + p3) + (Math.random() - 0.5) * 0.05;
+          pts.push({ x: Math.cos(a) * k, y: Math.sin(a) * k });
+        }
+        const squash = 0.74 + Math.random() * 0.18;
+        const coverage = 0.55 + Math.random() * 0.45;
+        const waterSide = Math.random() * Math.PI * 2;   // algae favours one side
+
+        const patches = [];
+        const patchCount = Math.round(14 + coverage * 16);
+        for (let i = 0; i < patchCount; i++) {
+          const a = waterSide + (Math.random() - 0.5) * Math.PI * 1.6 * (Math.random() < 0.75 ? 1 : 2.2);
+          const d = 0.45 + Math.pow(Math.random(), 0.6) * 0.5;   // mostly near the edge
+          const size = 0.07 + Math.random() * 0.15;
+          const dotCount = 4 + Math.floor(Math.random() * 4);
+          const dots = [];
+          for (let j = 0; j < dotCount; j++) {
+            dots.push({
+              x: (Math.random() - 0.5) * 2 * size,
+              y: (Math.random() - 0.5) * 2 * size,
+              r: size * (0.12 + Math.random() * 0.2)
+            });
+          }
+          patches.push({
+            x: Math.cos(a) * d,
+            y: Math.sin(a) * d * squash,
+            r: size,
+            color: ALGAE_COLORS[Math.floor(Math.random() * ALGAE_COLORS.length)],
+            alpha: 0.28 + Math.random() * 0.4,
+            dots
+          });
+        }
+
+        const grains = [];
+        for (let i = 0; i < 70; i++) {
+          const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * 0.9;
+          grains.push({ x: Math.cos(a) * d, y: Math.sin(a) * d * squash, r: 0.012 + Math.random() * 0.025, dark: Math.random() < 0.6 });
+        }
+        const cracks = [];
+        const crackCount = 1 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < crackCount; i++) {
+          const a = Math.random() * Math.PI * 2, d = Math.random() * 0.5;
+          const sx = Math.cos(a) * d, sy = Math.sin(a) * d * squash;
+          const h1 = Math.random() * Math.PI * 2, h2 = h1 + (Math.random() - 0.5) * 1.2;
+          const l1 = 0.15 + Math.random() * 0.2, l2 = 0.1 + Math.random() * 0.2;
+          cracks.push([
+            { x: sx, y: sy },
+            { x: sx + Math.cos(h1) * l1, y: sy + Math.sin(h1) * l1 },
+            { x: sx + Math.cos(h1) * l1 + Math.cos(h2) * l2, y: sy + Math.sin(h1) * l1 + Math.sin(h2) * l2 }
+          ]);
+        }
+        const lichen = [];
+        const lichenCount = 3 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < lichenCount; i++) {
+          const a = Math.random() * Math.PI * 2, d = Math.random() * 0.6;
+          lichen.push({ x: Math.cos(a) * d, y: Math.sin(a) * d * squash, r: 0.03 + Math.random() * 0.05 });
+        }
+
+        return {
+          nx: layout.nx, ny: layout.ny, size: layout.size,
+          x: 0, y: 0, r: 20,
+          pts, squash,
+          rotation: Math.random() * Math.PI * 2,
+          palette: ROCK_PALETTES[Math.floor(Math.random() * ROCK_PALETTES.length)],
+          patches, grains, cracks, lichen,
+          bounce: 0, bounceV: 0,
+          lapTimer: 1 + Math.random() * 4,
+          lastBump: -10
+        };
+      }
+
+      function layoutRocks() {
+        const W = window.innerWidth, H = window.innerHeight, m = Math.min(W, H);
+        rocks.forEach(rock => {
+          rock.x = rock.nx * W;
+          rock.y = rock.ny * H;
+          rock.r = rock.size * m;
+        });
+        rockReflDirty = true;
+      }
+
+      function initRocks() {
+        rocks = ROCK_LAYOUT.map(createRock);
+        layoutRocks();
+      }
+
+      function rockAt(px, py) {
+        for (const rock of rocks) {
+          const dx = px - rock.x, dy = py - rock.y;
+          const c = Math.cos(-rock.rotation), s = Math.sin(-rock.rotation);
+          const lx = (dx * c - dy * s) / rock.r;
+          const ly = (dx * s + dy * c) / (rock.r * rock.squash);
+          if (lx * lx + ly * ly < 1.1) return rock;
+        }
+        return null;
+      }
+
+      function bumpRocksAt(px, py) {
+        const rock = rockAt(px, py);
+        if (!rock) return false;
+        const feel = handDepthFeel(rock.x, rock.y);
+        rock.bounceV -= 2.5;
+        emitRipple(rock.x, rock.y, 1.6 * feel.ripple);
+        emitSplash([{ x: px, y: py }], 1500, 0, 0, 0.6 * feel.spray);
+        playWaterSound('plop', 0.35);
+        return true;
+      }
+
+      function updateRocks(dt) {
+        const step = Math.min(dt, 0.05);
+        rocks.forEach(rock => {
+          rock.bounceV += (-60 * rock.bounce - 5 * rock.bounceV) * step;
+          rock.bounce += rock.bounceV * step;
+
+          // Water lapping at the stone: a faint ripple every few seconds
+          rock.lapTimer -= dt;
+          if (rock.lapTimer <= 0) {
+            rock.lapTimer = 3 + Math.random() * 4;
+            const a = Math.random() * Math.PI * 2;
+            emitRipple(rock.x + Math.cos(a) * rock.r, rock.y + Math.sin(a) * rock.r * rock.squash, 0.35);
+          }
+        });
+      }
+
+      // Lily pads can't drift through rocks
+      function resolveLilyRockCollisions(nowSec) {
+        rocks.forEach(rock => {
+          lilyPads.forEach(pad => {
+            const dx = pad.x - rock.x, dy = pad.y - rock.y;
+            const dist = Math.hypot(dx, dy) || 0.001;
+            const minDist = rock.r * 0.95 + pad.radius * 0.92 + 2;
+            if (dist >= minDist) return;
+            const nx = dx / dist, ny = dy / dist;
+            const overlap = minDist - dist;
+            pad.homeX += nx * overlap;
+            pad.homeY += ny * overlap;
+            const vn = pad.hvx * nx + pad.hvy * ny;
+            if (vn < 0) {
+              pad.hvx -= 1.5 * vn * nx;
+              pad.hvy -= 1.5 * vn * ny;
+              if (-vn > 25 && nowSec - pad.lastBump > 0.6) {
+                pad.lastBump = nowSec;
+                pad.bounceV -= 0.8;
+                pad.spin += pad.spinBias * 0.4;
+                emitRipple(rock.x + nx * rock.r, rock.y + ny * rock.r, 0.25);
+              }
+            }
+          });
+        });
+      }
+
+      function rockPath(rock, scale = 1) {
+        const path = new Path2D();
+        const n = rock.pts.length;
+        const R = rock.r * scale;
+        const P = i => {
+          const p = rock.pts[(i + n) % n];
+          return { x: p.x * R, y: p.y * R * rock.squash };
+        };
+        const first = P(0), last = P(n - 1);
+        path.moveTo((first.x + last.x) / 2, (first.y + last.y) / 2);
+        for (let i = 0; i < n; i++) {
+          const p = P(i), q = P(i + 1);
+          path.quadraticCurveTo(p.x, p.y, (p.x + q.x) / 2, (p.y + q.y) / 2);
+        }
+        path.closePath();
+        return path;
+      }
+
+      function drawRockAlgae(ctx, rock, t) {
+        const R = rock.r;
+        rock.patches.forEach(p => {
+          ctx.fillStyle = p.color;
+          const px = p.x * R, py = p.y * R, pr = p.r * R;
+          ctx.globalAlpha = p.alpha * 0.35;
+          ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(px, py, pr * 0.66, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(px, py, pr * 0.38, 0, Math.PI * 2); ctx.fill();
+          ctx.globalAlpha = Math.min(1, p.alpha * 1.3);
+          p.dots.forEach(d => {
+            ctx.beginPath();
+            ctx.arc(px + d.x * R, py + d.y * R, d.r * R, 0, Math.PI * 2);
+            ctx.fill();
+          });
+        });
+        ctx.globalAlpha = 1;
+      }
+
+      // reflection=true draws only the flat silhouette used by the water shader
+      function drawRock(ctx, rock, t, reflection = false) {
+        const R = rock.r;
+        const pal = rock.palette;
+        const scale = 1 + rock.bounce * 0.05;
+        const path = rockPath(rock);
+
+        ctx.save();
+        ctx.translate(rock.x, rock.y);
+        ctx.rotate(rock.rotation);
+        ctx.scale(scale, scale);
+
+        if (reflection) {
+          ctx.fillStyle = pal.mid;
+          ctx.fill(path);
+          ctx.save();
+          ctx.clip(path);
+          drawRockAlgae(ctx, rock, t);
+          ctx.restore();
+          ctx.restore();
+          return;
+        }
+
+        // light comes from the top-left, expressed in the rock's rotated frame
+        const cosR = Math.cos(-rock.rotation), sinR = Math.sin(-rock.rotation);
+        const rot = (x, y) => ({ x: x * cosR - y * sinR, y: x * sinR + y * cosR });
+        const hl = rot(-0.30 * R * 0.55, -0.34 * R * 0.55);
+        const sideOff = rot(R * 0.05, R * 0.09);
+
+        // meniscus ring where the stone meets the water
+        ctx.strokeStyle = `rgba(200, 240, 245, ${(0.12 + 0.04 * Math.sin(t * 1.3 + rock.x)).toFixed(3)})`;
+        ctx.lineWidth = 1.6;
+        ctx.stroke(rockPath(rock, 1.09));
+
+        // the stone's wet side face, offset away from the light
+        ctx.save();
+        ctx.translate(sideOff.x, sideOff.y);
+        ctx.fillStyle = pal.side;
+        ctx.fill(path);
+        ctx.restore();
+
+        // top surface
+        const grad = ctx.createRadialGradient(hl.x * 0.4, hl.y * 0.4, R * 0.05, 0, 0, R * 1.05);
+        grad.addColorStop(0, pal.hi);
+        grad.addColorStop(0.65, pal.mid);
+        grad.addColorStop(1, pal.lo);
+        ctx.fillStyle = grad;
+        ctx.fill(path);
+
+        // surface detail, clipped to the stone
+        ctx.save();
+        ctx.clip(path);
+
+        rock.grains.forEach(g => {
+          ctx.fillStyle = g.dark ? 'rgba(20, 20, 15, 0.12)' : 'rgba(255, 255, 240, 0.10)';
+          ctx.beginPath();
+          ctx.arc(g.x * R, g.y * R, g.r * R, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        ctx.strokeStyle = 'rgba(20, 20, 14, 0.35)';
+        ctx.lineWidth = 0.9;
+        ctx.lineCap = 'round';
+        rock.cracks.forEach(c => {
+          ctx.beginPath();
+          ctx.moveTo(c[0].x * R, c[0].y * R);
+          ctx.lineTo(c[1].x * R, c[1].y * R);
+          ctx.lineTo(c[2].x * R, c[2].y * R);
+          ctx.stroke();
+        });
+
+        ctx.fillStyle = 'rgba(214, 210, 172, 0.22)';
+        rock.lichen.forEach(l => {
+          ctx.beginPath();
+          ctx.ellipse(l.x * R, l.y * R, l.r * R, l.r * R * 0.75, 0, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // algae: patches, then a slimy band hugging the waterline
+        drawRockAlgae(ctx, rock, t);
+        ctx.strokeStyle = 'rgba(58, 92, 48, 0.40)';
+        ctx.lineWidth = R * 0.28;
+        ctx.stroke(path);
+        ctx.strokeStyle = `rgba(130, 170, 80, ${(0.2 + 0.05 * Math.sin(t * 0.9 + rock.y)).toFixed(3)})`;
+        ctx.lineWidth = R * 0.07;
+        ctx.stroke(path);
+
+        // soft sheen
+        const sheen = ctx.createRadialGradient(hl.x, hl.y, 0, hl.x, hl.y, R * 0.6);
+        sheen.addColorStop(0, 'rgba(255, 255, 235, 0.14)');
+        sheen.addColorStop(1, 'rgba(255, 255, 235, 0)');
+        ctx.fillStyle = sheen;
+        ctx.fillRect(-R * 1.2, -R * 1.2, R * 2.4, R * 2.4);
+
+        // darker at night
+        const dim = ROCK_DIM[config.theme] ?? 0;
+        if (dim > 0) {
+          ctx.fillStyle = `rgba(4, 12, 26, ${dim})`;
+          ctx.fillRect(-R * 1.2, -R * 1.2, R * 2.4, R * 2.4);
+        }
+        ctx.restore();
+
+        // thin wet rim
+        ctx.strokeStyle = 'rgba(200, 245, 255, 0.14)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke(path);
+
+        ctx.restore();
+      }
+
+      function drawRocks(ctx, t) {
+        rocks.forEach(rock => drawRock(ctx, rock, t, false));
+      }
+
+      function renderRockReflection() {
+        const moving = rocks.some(r => Math.abs(r.bounce) > 0.001 || Math.abs(r.bounceV) > 0.001);
+        if (!moving && !rockReflDirty) return;   // static rocks: skip the texture upload
+        rockReflDirty = false;
+        rockCtx.setTransform(1, 0, 0, 1, 0, 0);
+        rockCtx.clearRect(0, 0, rockCanvas.width, rockCanvas.height);
+        rockCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const t = performance.now() / 1000;
+        rocks.forEach(rock => drawRock(rockCtx, rock, t, true));
+        rockTexture.needsUpdate = true;
+      }
+      
       // --------------------------------------------------------------------
       // 6. MULTI-SEGMENTED SKELETAL KOI FISH AI
       // --------------------------------------------------------------------
@@ -2060,6 +2436,7 @@ export function createPondSimulation(THREE, input) {
         const t = performance.now() / 1000;
         foregroundCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         foregroundCtx.clearRect(0, 0, width, height);
+        drawRocks(foregroundCtx, t);
 
         if (config.enableLilies) {
           lilyPads.forEach(pad => drawLilyPad(foregroundCtx, pad, t));
@@ -2198,8 +2575,10 @@ export function createPondSimulation(THREE, input) {
           updateHandVisuals(visitorInputs, dt);
           updateRipples(dt);
           updateLilyPads(dt);
+          updateRocks(dt);
           renderUnderwaterScene(dt, visitorInputs);
           renderForegroundScene(dt, visitorInputs);
+          renderRockReflection();
 
           waterUniforms.uTime.value += dt;
           renderer.render(scene, camera);
@@ -2318,9 +2697,13 @@ export function createPondSimulation(THREE, input) {
           uwCanvas.height = Math.floor(h * newDpr);
           foregroundCanvas.width = Math.floor(w * newDpr);
           foregroundCanvas.height = Math.floor(h * newDpr);
+          rockCanvas.width = Math.floor(w * newDpr);
+          rockCanvas.height = Math.floor(h * newDpr);
+          rockReflDirty = true;
 
           waterUniforms.uResolution.value.set(w, h);
           resizeDecorations(previousWidth, previousHeight, previousDpr, w, h, newDpr);
+          layoutRocks();
           decorationViewportWidth = w;
           decorationViewportHeight = h;
           decorationDpr = newDpr;
@@ -2329,6 +2712,7 @@ export function createPondSimulation(THREE, input) {
 
       // Initialize Everything
       generatePebbles();
+      initRocks();      // must run before initLilyPads so pads avoid the stones
       initLilyPads();
       syncFishCount();
       setupUI();
