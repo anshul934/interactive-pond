@@ -9,7 +9,7 @@ export function createPondSimulation(THREE, input) {
         flowSpeed: 0.5,
         reflectionIntensity: 1.0,
         fishCount: 14,
-        rippleForceMultiplier: 0.3,
+        rippleForceMultiplier: 0.9,
         enableLilies: true,
         interactionMode: 'ripple', // ripple or food
         soundEnabled: false
@@ -1484,18 +1484,18 @@ export function createPondSimulation(THREE, input) {
         return { ax, ay };
       }
       
-            // --------------------------------------------------------------------
+      // --------------------------------------------------------------------
       // 5b. STEPPING STONES (mossy rocks forming a small crossing)
       // --------------------------------------------------------------------
       // nx/ny = position as a fraction of the screen, size = radius as a
       // fraction of min(width, height). Edit this list to change the course.
       const ROCK_LAYOUT = [
-        { nx: 0.300, ny: 0.580, size: 0.040 },
-        { nx: 0.385, ny: 0.505, size: 0.031 },
-        { nx: 0.465, ny: 0.545, size: 0.050 },
-        { nx: 0.560, ny: 0.470, size: 0.034 },
-        { nx: 0.645, ny: 0.505, size: 0.044 },
-        { nx: 0.725, ny: 0.430, size: 0.030 }
+        { nx: 0.194, ny: 0.618, size: 0.045 },
+        { nx: 0.321, ny: 0.505, size: 0.035 },
+        { nx: 0.441, ny: 0.565, size: 0.056 },
+        { nx: 0.584, ny: 0.453, size: 0.038 },
+        { nx: 0.711, ny: 0.505, size: 0.050 },
+        { nx: 0.831, ny: 0.393, size: 0.034 }
       ];
       const ROCK_PALETTES = [
         { hi: '#a3a496', mid: '#76786d', lo: '#4a4c43', side: '#2c2e29' }, // grey granite
@@ -1629,6 +1629,19 @@ export function createPondSimulation(THREE, input) {
         const ly = Math.sin(a) * (rock.r * rock.squash + margin);
         const c = Math.cos(rock.rotation), s = Math.sin(rock.rotation);
         return { x: rock.x + lx * c - ly * s, y: rock.y + lx * s + ly * c, dipped: false };
+      }
+
+      function ringSpotAroundVisitor(visitor, i) {
+        const slots = 8;
+        const lap = Math.floor(i / slots);
+        const angle = (i % slots) / slots * Math.PI * 2 + lap * 0.4;
+        const radius = 78 + lap * 24;
+
+        return {
+          x: visitor.x + Math.cos(angle) * radius,
+          y: visitor.y + Math.sin(angle) * radius,
+          dipped: visitor.dipped ?? true
+        };
       }
 
       // While a visitor is standing on a rock, koi slide around it, not under it
@@ -1891,6 +1904,7 @@ export function createPondSimulation(THREE, input) {
           this.y = randomPos ? Math.random() * window.innerHeight : Math.random() * window.innerHeight;
           this.length = 42 + Math.random() * 26;
           this.speed = 1.2 + Math.random() * 0.6;
+          this.visitorSpeedScale = 0.85 + Math.random() * 0.3;
           this.maxSpeed = 3.0 + Math.random() * 0.6;
           this.angle = Math.random() * Math.PI * 2;
 
@@ -1992,16 +2006,16 @@ export function createPondSimulation(THREE, input) {
             this.angle += diff * Math.min(1, 0.045 * frameScale);
 
             if (dist > 32) {
-              this.speed = 0.9 + Math.sin(Date.now() * 0.003 + this.swimPhase) * 0.3;
+              this.speed = (0.9 + Math.sin(Date.now() * 0.003 + this.swimPhase) * 0.3) * this.visitorSpeedScale;
             } else if (this.visitorTarget.dipped) {
               this.state = 'NIBBLE';
-              this.speed = 0.2;
+              this.speed = 0.2 * this.visitorSpeedScale;
               if (this.nibbleCooldown <= 0) {
                 this.performNibble(this.visitorTarget);
               }
             } else {
               this.state = 'HOVER';
-              this.speed = 0.25 + Math.sin(this.swimPhase * 0.5) * 0.1;
+              this.speed = (0.25 + Math.sin(this.swimPhase * 0.5) * 0.1) * this.visitorSpeedScale;
             }
           } else {
             this.wanderLogic(frameScale);
@@ -2245,12 +2259,7 @@ export function createPondSimulation(THREE, input) {
           if (visitor.rock) {
             fish.visitorTarget = ringSpotAroundRock(visitor.rock, assignedCount);
           } else {
-            const spots = getVisitorFishSpots(visitor);
-            const spot = spots[assignedCount % spots.length];
-            fish.visitorTarget = {
-              ...spot,
-              dipped: visitor.dipped ?? true
-            };
+            fish.visitorTarget = ringSpotAroundVisitor(visitor, assignedCount);
           }
           assignmentsPerVisitor.set(visitor.id, assignedCount + 1);
           assignedFish.add(fish);

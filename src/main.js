@@ -15,8 +15,10 @@ const radarPreview = new RadarPreview(
   document.getElementById("radarPreviewCanvas"),
   document.getElementById("radarPreviewStatus")
 );
+const radarPreviewPanel = document.querySelector(".radar-preview");
 const input = new InputManager(canvas, cameraVideo, cameraStatus, sensorStatus);
 const radarPreviewTimer = window.setInterval(() => {
+  radarPreviewPanel.hidden = !input.sensorEnabled;
   radarPreview.update(input.sensor);
 }, 100);
 

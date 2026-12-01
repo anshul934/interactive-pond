@@ -123,6 +123,9 @@
       .camera-preview { right: 0.65rem; bottom: 0.65rem; width: 124px; }
       .radar-preview { left: 0.65rem; bottom: 0.65rem; width: 150px; }
     }
+    .radar-preview[hidden] {
+      display: none;
+    }
     .font-cinzel {
       font-family: 'Cinzel', serif;
     }
@@ -292,7 +295,7 @@
     <video id="cameraVideo" aria-hidden="true" playsinline muted></video>
     <span class="camera-preview-label">Camera preview</span>
   </div>
-  <aside class="radar-preview" aria-label="Radar preview">
+  <aside class="radar-preview" aria-label="Radar preview" hidden>
     <h2 class="radar-preview-title">Radar preview</h2>
     <canvas id="radarPreviewCanvas" width="240" height="140" aria-label="Room map with radar tracks"></canvas>
     <div id="radarPreviewStatus" class="radar-preview-status">Sensor off</div>
@@ -398,9 +401,9 @@
       <div>
         <div class="flex justify-between text-xs font-semibold mb-1">
           <span class="text-cyan-300 uppercase tracking-wider">Touch Wave Force</span>
-          <span id="rippleForceVal" class="text-white">0.3x</span>
+          <span id="rippleForceVal" class="text-white">0.9x</span>
         </div>
-        <input type="range" id="rippleForceSlider" min="0.1" max="1.6" step="0.1" value="0.3" class="w-full h-1.5 bg-slate-700/60 rounded-lg appearance-none cursor-pointer accent-cyan-400">
+        <input type="range" id="rippleForceSlider" min="0.1" max="1.6" step="0.1" value="0.9" class="w-full h-1.5 bg-slate-700/60 rounded-lg appearance-none cursor-pointer accent-cyan-400">
       </div>
 
       <!-- Feature Toggles -->

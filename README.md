@@ -1,82 +1,101 @@
-# Serene WebGL Koi Pond
+# Interactive Pond
 
-The pond is split into a simulation module and interchangeable input providers.
-The simulation consumes a single input state (`x`, `y`, `active`, `moved`, and
-`action`) and does not need to know whether it came from a pointer or a camera.
+An interactive, immersive experience themed around a living pond ecosystem. Explore animated water, koi, lily pads, rocks, and frogs using pointer or touch input, camera-based hand tracking, or an optional RoomSense radar.
 
-## Run locally
+## Overview
 
-Camera access requires a secure browser context. With Node.js installed, serve
-this folder from `localhost` rather than opening the HTML file directly:
+The pond responds to visitors rather than acting as a passive scene. Movement creates ripples and wakes; interactions can disturb fish, move lily pads, and trigger other ecosystem behaviors. Camera input supports hand gestures, while pointer and touch controls work without a camera or sensor.
+
+The project is a browser-based experience built with JavaScript, Three.js, WebGL shaders, and 2D canvas rendering. It does not require a package installation to run locally.
+
+## Features
+
+- Animated water with procedural waves, reflections, ripples, and underwater depth effects.
+- Koi with multi-segment swimming, wandering, visitor interactions, and food-seeking behavior.
+- Floating lily pads that respond to visitors and other pond activity.
+- A frog NPC that swims between lily pads and reacts to changes in the pond.
+- Daylight, twilight, night, and moss atmosphere themes, plus controls for water flow, reflections, koi population, ripple strength, and lily pads.
+- Multiple input options: pointer/touch, camera hand tracking, and optional LD2450 radar through RoomSense.
+
+## Getting Started
+
+### Requirements
+
+- Node.js
+- A modern browser with WebGL support
+- Camera permission for camera-based hand tracking
+
+### Run locally
+
+From the repository root, start the included static server:
 
 ```powershell
 node .\serve.mjs
 ```
 
-Then open `http://localhost:8000/serene_webgl_koi_pond_simulation.html` and
-allow camera access when prompted. Camera input uses MediaPipe hand tracking;
-move an index finger to steer and pinch to trigger the selected pond action.
-It tracks up to four hands as separate visitor targets; movement, pinch
-actions, and stationary-hand interactions are processed independently for
-each hand. Nearby koi approach stationary hands after all available food has
-been eaten.
-Pointer and touch input remain available without enabling the camera. The
-Sensor toggle connects to the RoomSense WebSocket at `127.0.0.1:8765` and maps
-live LD2450 tracks across the pond. A compact radar preview shows the room,
-radar direction and tracked positions. Run RoomSense on this same computer
-with the radar configured to use the ESP32 TCP bridge; the local WebSocket
-connection does not need Internet access. Turning the toggle off disconnects
-the pond input. Sensor coordinates
-map across the pond, with increasing room depth mapped upward on screen; the
-sensor visitor has a small shadow rather than a hand silhouette and does not
-trigger gestures. The RoomSense radar position and room dimensions in
-`C:\Users\Atheesh\roomsense\config.json` must match the installed sensor and
-room.
-Moving a pointer or dipped hand across a lily pad nudges it and gives it
-momentum; pads separate when they collide, and koi can brush them as they swim
-underneath. A quick nearby movement can also startle a perched frog.
-Keep the terminal open while using the simulation and press `Ctrl+C` to stop
-the server. To use a different port, set `PORT` before starting it, for example
-`$env:PORT = 8001; node .\serve.mjs`.
+Open [http://localhost:8000/serene_webgl_koi_pond_simulation.html](http://localhost:8000/serene_webgl_koi_pond_simulation.html). Keep the terminal open while using the experience; press `Ctrl+C` to stop the server.
 
-The local camera adapter is loaded with the app, before the camera button is
-used. MediaPipe is loaded only when camera input is enabled, with CDN fallbacks
-for its JavaScript and WASM runtime. The pond renderer is bundled locally, so
-the simulation and its controls work without Internet access while connected
-to the ESP32 network.
+To use another port:
 
-## Modules
+```powershell
+$env:PORT = 8001
+node .\serve.mjs
+```
 
-- `src/main.js` composes the simulation and connects the camera control.
-- `src/PondSimulation.js` contains pond rendering, fish behavior, and settings.
-- `src/input/InputManager.js` exposes source-independent interaction state.
-- `src/input/PointerInput.js` adapts pointer and touch events.
-- `src/input/CameraInput.js` adapts the MediaPipe hand tracker.
-- `src/input/Ld2450SensorInput.js` reads live LD2450 tracks from RoomSense.
-- `src/simulation/FrogNpc.js` provides non-interactive frog pond visitors.
+Camera tracking loads MediaPipe resources when camera mode is enabled, so camera mode may need internet access. Pointer and touch interaction do not require camera setup. Three.js is included locally in `vendor/three`.
 
-## Run with RoomSense
+## Interacting with the Pond
 
-1. Stop RoomSense if it is running. In PlatformIO, open
-   `C:\Users\Atheesh\Documents\PlatformIO\Projects\test_esp\include\roomsense_secrets.h`
-   and replace `replace-with-your-own-password` with a private password of 8
-   to 63 characters. Do not share or commit this file.
-2. In the PlatformIO project, click **Upload**. The ESP32 creates the
-   `RoomSense` Wi-Fi network and serves the raw radar stream at
-   `192.168.4.1:9001`.
-3. Join the PC to the ESP32's `RoomSense` Wi-Fi network. Internet access is
-   not needed while connected to this local network.
-4. In `C:\Users\Atheesh\roomsense`, run `python -m roomsense`. The supplied
-   config connects to the ESP32 over TCP, disables Wi-Fi sensing and
-   auto-detection, and starts the local dashboard and WebSocket feed.
-5. In this folder, run `node .\serve.mjs` and open the pond page at
-   `http://localhost:8000/serene_webgl_koi_pond_simulation.html`.
-6. Press **Sensor**. The status reports whether RoomSense is connected and
-   whether it is receiving LD2450 tracks.
+- **Pointer or touch:** Move over the pond to interact. Click or tap to perform the selected action.
+- **Camera:** Enable Camera and allow access. Move a tracked hand to interact; pinch to activate the selected action. Multiple hands can be tracked.
+- **Sensor:** Enable Sensor to receive live visitor tracks from a local RoomSense service.
+- **Controls:** Open the controls panel to change the atmosphere, water behavior, koi count, ripple force, lily pads, and interaction mode.
 
-The sensor-to-RoomSense connection uses the ESP32's Wi-Fi and TCP. RoomSense
-to pond communication still uses the PC's loopback WebSocket and works without
-Internet access. The ESP32 receives radar data at 256000 baud on UART2/GPIO16;
-TCP forwards those raw bytes to RoomSense. RoomSense then sends room-normalized
-track coordinates to the pond. Do not start RoomSense with `--simulate` when
-using the physical radar.
+## Architecture
+
+The application separates input sources from pond behavior. Input adapters provide visitor state to the simulation, so the pond does not need to implement device-specific tracking.
+
+```text
+Pointer / Camera / RoomSense sensor
+                 |
+          Input adapters
+                 |
+           InputManager
+                 |
+          PondSimulation
+                 |
+   WebGL water + canvas-rendered pond
+```
+
+### Data flow
+
+1. `PointerInput`, `CameraInput`, or `Ld2450SensorInput` reads its respective input source.
+2. `InputManager` turns input into a shared visitor state, including position, movement, activity, and any available gesture or hand-tracking data.
+3. Each animation frame, `PondSimulation` reads that state and updates visitor interactions, water effects, fish, rocks, lily pads, and the frog.
+4. The scene is rendered using the WebGL water shader and canvas-based underwater and foreground layers.
+
+### Main components
+
+| Path | Responsibility |
+| --- | --- |
+| `serene_webgl_koi_pond_simulation.html` | Application page, interface controls, styles, and local Three.js import map. |
+| `src/main.js` | Creates the input manager and pond simulation; connects camera, sensor, and radar-preview controls. |
+| `src/PondSimulation.js` | Pond state, interaction behavior, ecosystem simulation, water shader, and rendering loop. |
+| `src/input/InputManager.js` | Coordinates input providers and exposes a shared visitor state to the simulation. |
+| `src/input/PointerInput.js` | Pointer and touch input adapter. |
+| `src/input/CameraInput.js` | Camera lifecycle and MediaPipe hand tracking. |
+| `src/input/Ld2450SensorInput.js` | RoomSense WebSocket client for live LD2450 tracks. |
+| `src/input/RadarPreview.js` | Draws the optional room and radar-track preview. |
+| `src/simulation/FrogNpc.js` | Frog movement and lily-pad behavior. |
+| `serve.mjs` | Small local static-file server. |
+| `vendor/three/` | Locally bundled Three.js module and its license. |
+
+## RoomSense Integration
+
+RoomSense is an optional external service; its source and hardware firmware are not part of this repository. When Sensor mode is enabled, the browser connects to `ws://127.0.0.1:8765`, receives room-normalized LD2450 tracks, and maps those tracks to pond visitor positions. A radar preview shows the room and live tracks while the sensor mode is on.
+
+To use a physical sensor, start and configure RoomSense separately, then run this pond application locally and enable **Sensor**. The browser-to-RoomSense connection uses the local computer and does not require internet access.
+
+## Repository Scope
+
+This repository contains the pond experience, its browser input adapters, and the optional RoomSense client-side integration. It does not include the RoomSense service, sensor firmware, or hardware configuration.
