@@ -1570,13 +1570,23 @@ export function createPondSimulation(THREE, input) {
           lichen.push({ x: Math.cos(a) * d, y: Math.sin(a) * d * squash, r: 0.03 + Math.random() * 0.05 });
         }
 
+        const facets = [];
+        const facetCount = 4 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < facetCount; i++) {
+          facets.push({
+            a0: Math.random() * Math.PI * 2,
+            span: 0.7 + Math.random() * 1.0,
+            inner: 0.1 + Math.random() * 0.35
+          });
+        }
+
         return {
           nx: layout.nx, ny: layout.ny, size: layout.size,
           x: 0, y: 0, r: 20,
           pts, squash,
           rotation: Math.random() * Math.PI * 2,
           palette: ROCK_PALETTES[Math.floor(Math.random() * ROCK_PALETTES.length)],
-          patches, grains, cracks, lichen,
+          patches, grains, cracks, lichen, facets,
           bounce: 0, bounceV: 0,
           lapTimer: 1 + Math.random() * 4,
           lastBump: -10
@@ -1793,6 +1803,10 @@ export function createPondSimulation(THREE, input) {
 
         // the stone's wet side face, offset away from the light
         ctx.save();
+        ctx.shadowColor = 'rgba(2, 12, 18, 0.45)';
+        ctx.shadowBlur = 14 * dpr;
+        ctx.shadowOffsetX = 4 * dpr;
+        ctx.shadowOffsetY = 6 * dpr;
         ctx.translate(sideOff.x, sideOff.y);
         ctx.fillStyle = pal.side;
         ctx.fill(path);
@@ -1809,6 +1823,23 @@ export function createPondSimulation(THREE, input) {
         // surface detail, clipped to the stone
         ctx.save();
         ctx.clip(path);
+
+        const lightAngle = Math.atan2(hl.y, hl.x);
+        rock.facets.forEach(f => {
+          const a1 = f.a0 + f.span;
+          const am = f.a0 + f.span * 0.5;
+          const facing = Math.cos(am - lightAngle);   // >0 faces the light, <0 faces away
+          ctx.fillStyle = facing > 0
+            ? `rgba(255, 255, 240, ${(facing * 0.12).toFixed(3)})`
+            : `rgba(8, 10, 8, ${(-facing * 0.16).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(f.a0) * R * f.inner, Math.sin(f.a0) * R * f.inner * rock.squash);
+          ctx.lineTo(Math.cos(f.a0) * R * 1.15, Math.sin(f.a0) * R * 1.15 * rock.squash);
+          ctx.lineTo(Math.cos(a1) * R * 1.15, Math.sin(a1) * R * 1.15 * rock.squash);
+          ctx.lineTo(Math.cos(am) * R * f.inner * 0.6, Math.sin(am) * R * f.inner * 0.6 * rock.squash);
+          ctx.closePath();
+          ctx.fill();
+        });
 
         rock.grains.forEach(g => {
           ctx.fillStyle = g.dark ? 'rgba(20, 20, 15, 0.12)' : 'rgba(255, 255, 240, 0.10)';
@@ -1844,6 +1875,12 @@ export function createPondSimulation(THREE, input) {
         ctx.lineWidth = R * 0.07;
         ctx.stroke(path);
 
+        const wet = ctx.createRadialGradient(0, 0, R * 0.55, 0, 0, R * 1.1);
+        wet.addColorStop(0, 'rgba(10, 25, 20, 0)');
+        wet.addColorStop(1, 'rgba(10, 25, 20, 0.38)');
+        ctx.fillStyle = wet;
+        ctx.fillRect(-R * 1.2, -R * 1.2, R * 2.4, R * 2.4);
+
         // soft sheen
         const sheen = ctx.createRadialGradient(hl.x, hl.y, 0, hl.x, hl.y, R * 0.6);
         sheen.addColorStop(0, 'rgba(255, 255, 235, 0.14)');
@@ -1863,6 +1900,23 @@ export function createPondSimulation(THREE, input) {
         ctx.strokeStyle = 'rgba(200, 245, 255, 0.14)';
         ctx.lineWidth = 1.1;
         ctx.stroke(path);
+
+        // rim light on the lit side
+        const rim = ctx.createLinearGradient(hl.x * 2.2, hl.y * 2.2, -hl.x * 2.2, -hl.y * 2.2);
+        rim.addColorStop(0, 'rgba(255, 255, 240, 0.38)');
+        rim.addColorStop(0.5, 'rgba(255, 255, 240, 0)');
+        ctx.strokeStyle = rim;
+        ctx.lineWidth = 1.6;
+        ctx.stroke(path);
+
+        // wet glints
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.beginPath();
+        ctx.ellipse(hl.x * 0.9, hl.y * 0.9, R * 0.10, R * 0.04, rock.rotation * 0 - 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(hl.x * 0.55 + R * 0.12, hl.y * 0.55 + R * 0.05, R * 0.04, R * 0.02, -0.5, 0, Math.PI * 2);
+        ctx.fill();
 
         ctx.restore();
       }
