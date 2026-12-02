@@ -1998,14 +1998,29 @@ export function createPondSimulation(THREE, input) {
           this.fleeTimer = 0;
           this.fleeFrom = null;
           this.visitorTarget = null;
+          this.jump = null;           // active leap state, or null
+          this.pendingJump = null;    // seconds until a scheduled leap starts
         }
 
         update(dt) {
-          const frameScale = dt * 60;
-          this.nibbleCooldown = Math.max(0, this.nibbleCooldown - dt);
+        const frameScale = dt * 60;
+        this.nibbleCooldown = Math.max(0, this.nibbleCooldown - dt);
 
-          // AI State Logic
-          if (this.state === 'FLEE') {
+        if (this.pendingJump !== null) {
+          this.pendingJump -= dt;
+          if (this.pendingJump <= 0) {
+            this.pendingJump = null;
+            if (!this.jump) this.startJump();
+          }
+        }
+
+        // AI State Logic
+        if (this.jump) {
+          // Mid-leap: keep heading and speed, ignore everything else
+          this.jump.t += dt;
+          this.speed = this.jump.speed;
+          if (this.jump.t >= this.jump.duration) this.land();
+        } else if (this.state === 'FLEE') {
             this.fleeTimer -= dt;
             const dx = this.x - this.fleeFrom.x;
             const dy = this.y - this.fleeFrom.y;
@@ -2138,6 +2153,40 @@ export function createPondSimulation(THREE, input) {
           this.nibbleCooldown = 1.1 + Math.random() * 0.7;
           emitRipple(target.x, target.y, 0.7);
           playWaterSound('nibble', 0.4);
+        }
+
+        startJump() {
+          this.state = 'JUMP';
+          this.jump = {
+            t: 0,
+            duration: 0.9 + Math.random() * 0.4,
+            speed: 2.4 + Math.random() * 0.5,
+            height: 30 + this.length * 0.45
+          };
+          const hx = Math.cos(this.angle), hy = Math.sin(this.angle);
+          emitRipple(this.x, this.y, 1.8);
+          emitSplash([{ x: this.x, y: this.y }], 1800, hx * 100, hy * 100, 1.1);
+          playWaterSound('splash', 0.3);
+        }
+
+        land() {
+          this.jump = null;
+          this.state = 'WANDER';
+          this.speed = 1.2;
+          emitRipple(this.x, this.y, 2.6);
+          emitRipple(this.x - Math.cos(this.angle) * 14, this.y - Math.sin(this.angle) * 14, 1.4);
+          emitSplash([{ x: this.x, y: this.y }], 1800, 0, 0, 1.4);
+          playWaterSound('splash', 0.35);
+        }
+
+        jumpProgress() {
+          return this.jump ? Math.min(this.jump.t / this.jump.duration, 1) : 0;
+        }
+
+        isAirborne() {
+          if (!this.jump) return false;
+          const p = this.jumpProgress();
+          return p > 0.06 && p < 0.94;
         }
 
         draw(ctx) {
@@ -2279,6 +2328,30 @@ export function createPondSimulation(THREE, input) {
       function syncFishCount() {
         while (fishes.length < config.fishCount) fishes.push(new KoiFish());
         while (fishes.length > config.fishCount) fishes.pop();
+      }
+
+      // ---- Koi leaping ----
+      let koiJumpTimer = 5 + Math.random() * 6;
+      let lastJumpFish = null;
+
+      function updateKoiJumps(dt) {
+        koiJumpTimer -= dt;
+        if (koiJumpTimer > 0) return;
+        koiJumpTimer = 6 + Math.random() * 14;       // seconds until the next leap event
+
+        const count = Math.random() < 0.12 ? 2 : 1;  // rarely two at once
+        let pool = fishes.filter(f => !f.jump && f.pendingJump === null && f.state !== 'FLEE');
+        if (pool.length > 1) pool = pool.filter(f => f !== lastJumpFish);   // not the same koi twice in a row
+
+        for (let i = 0; i < count && pool.length > 0; i++) {
+          const fish = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+          if (i === 0) {
+            lastJumpFish = fish;
+            fish.startJump();
+          } else {
+            fish.pendingJump = 0.2 + Math.random() * 0.5;   // second koi follows shortly after
+          }
+        }
       }
 
         function assignVisitorTargets() {
@@ -2530,8 +2603,8 @@ export function createPondSimulation(THREE, input) {
         uwCtx.save();
         uwCtx.scale(dpr, dpr);
         fishes.forEach(fish => {
-          fish.update(dt);
-          fish.draw(uwCtx);
+        fish.update(dt);
+        if (!fish.isAirborne()) fish.draw(uwCtx);
         });
 
         // Render Floating Pellets & Petals
@@ -2549,6 +2622,34 @@ export function createPondSimulation(THREE, input) {
 
         // Flag Three.js texture for WebGL update
         uwTexture.needsUpdate = true;
+      }
+
+      function drawAirborneKoi(ctx) {
+        fishes.forEach(fish => {
+          if (!fish.isAirborne()) return;
+          const arc = Math.sin(fish.jumpProgress() * Math.PI);
+          const lift = arc * fish.jump.height;
+          const scale = 1 + arc * 0.35;
+          const cx = fish.spine[4].x, cy = fish.spine[4].y;
+
+          // shadow stays on the water, drifting away as the koi rises
+          ctx.save();
+          ctx.fillStyle = `rgba(2, 10, 16, ${(0.16 + 0.1 * arc).toFixed(3)})`;
+          ctx.translate(cx + 6 + lift * 0.35, cy + 8 + lift * 0.5);
+          ctx.rotate(fish.angle);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, fish.length * 0.5, fish.length * 0.14, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // the koi itself, lifted and enlarged
+          ctx.save();
+          ctx.translate(cx, cy - lift);
+          ctx.scale(scale, scale);
+          ctx.translate(-cx, -cy);
+          fish.draw(ctx);
+          ctx.restore();
+        });
       }
 
       function renderForegroundScene(dt, visitors = []) {
@@ -2594,6 +2695,8 @@ export function createPondSimulation(THREE, input) {
           });
           frog.draw(foregroundCtx);
         });
+
+        drawAirborneKoi(foregroundCtx);
 
         // water droplets flung off the hand
         droplets.forEach(d => {
@@ -2697,6 +2800,7 @@ export function createPondSimulation(THREE, input) {
           updateRipples(dt);
           updateLilyPads(dt);
           updateRocks(dt);
+          updateKoiJumps(dt);
           renderUnderwaterScene(dt, visitorInputs);
           renderForegroundScene(dt, visitorInputs);
           renderRockReflection();
