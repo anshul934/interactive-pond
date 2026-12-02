@@ -516,6 +516,24 @@ export function createPondSimulation(THREE, input) {
         }
       }
 
+      // Ring of droplets that shoot up and outward (takeoff / landing crown)
+      function emitCrown(x, y, count, power = 1) {
+        for (let i = 0; i < count; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const r = 4 + Math.random() * 8;
+          const v = (40 + Math.random() * 70) * power;
+          droplets.push({
+            x: x + Math.cos(a) * r, y: y + Math.sin(a) * r,
+            vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+            h: 1 + Math.random() * 4,
+            vh: (150 + Math.random() * 200) * power,
+            r: 1.2 + Math.random() * 1.6,
+            ripple: Math.random() < 0.1,
+            rippleIntensity: 0.2
+          });
+        }
+      }
+
       // A small wave that travels in the direction of the disturbance
       function emitSplashWave(px, py, dirX, dirY, intensity) {
         const len = Math.hypot(dirX, dirY);
@@ -2016,10 +2034,32 @@ export function createPondSimulation(THREE, input) {
 
         // AI State Logic
         if (this.jump) {
-          // Mid-leap: keep heading and speed, ignore everything else
-          this.jump.t += dt;
-          this.speed = this.jump.speed;
-          if (this.jump.t >= this.jump.duration) this.land();
+          const j = this.jump;
+          j.t += dt;
+          const p = Math.min(j.t / j.duration, 1);
+          const arc = Math.sin(p * Math.PI);
+          this.speed = j.speed * (1.2 - 0.35 * arc);   // quick launch, slower at the top
+
+          // water streaming off the body
+          j.dripT -= dt;
+          if (j.dripT <= 0 && droplets.length < 420) {
+            j.dripT = 0.025;
+            const s = this.spine[1 + Math.floor(Math.random() * (this.numSegments - 1))];
+            const fwd = this.speed * 60 * 0.6;
+            droplets.push({
+              x: s.x + (Math.random() - 0.5) * 8,
+              y: s.y + (Math.random() - 0.5) * 8,
+              vx: Math.cos(this.angle) * fwd + (Math.random() - 0.5) * 30,
+              vy: Math.sin(this.angle) * fwd + (Math.random() - 0.5) * 30,
+              h: arc * j.height + 2,
+              vh: (Math.random() - 0.3) * 60,
+              r: 1.1 + Math.random() * 1.4,
+              ripple: Math.random() < 0.2,
+              rippleIntensity: 0.2
+            });
+          }
+
+          if (p >= 1) this.land();
         } else if (this.state === 'FLEE') {
             this.fleeTimer -= dt;
             const dx = this.x - this.fleeFrom.x;
@@ -2108,6 +2148,11 @@ export function createPondSimulation(THREE, input) {
           this.spine[0].y = this.y;
 
           this.swimPhase += this.swimFreq * (this.speed * 1.2) * frameScale;
+          if (this.jump) this.swimPhase += 0.22 * frameScale;      // fast tail flicking in the air
+
+          const curl = this.jump
+            ? this.jump.curlDir * 0.5 * Math.sin(this.jumpProgress() * Math.PI)
+            : 0;
 
           for (let i = 1; i < this.numSegments; i++) {
             const prev = this.spine[i - 1];
@@ -2117,9 +2162,9 @@ export function createPondSimulation(THREE, input) {
             let dy = curr.y - prev.y;
             let angle = Math.atan2(dy, dx);
 
-            // Undulating tail wiggle
+            // Undulating tail wiggle (+ body arch while leaping)
             const wiggle = Math.sin(this.swimPhase - i * 0.45) * (0.16 * (i / this.numSegments));
-            angle += wiggle;
+            angle += wiggle + curl * (i / this.numSegments);
 
             curr.x = prev.x + Math.cos(angle) * this.segLength;
             curr.y = prev.y + Math.sin(angle) * this.segLength;
@@ -2159,13 +2204,16 @@ export function createPondSimulation(THREE, input) {
           this.state = 'JUMP';
           this.jump = {
             t: 0,
-            duration: 0.9 + Math.random() * 0.4,
-            speed: 2.4 + Math.random() * 0.5,
-            height: 30 + this.length * 0.45
+            duration: 1.0 + Math.random() * 0.4,
+            speed: 2.3 + Math.random() * 0.5,
+            height: 38 + this.length * 0.5,
+            curlDir: Math.random() < 0.5 ? -1 : 1,
+            dripT: 0
           };
           const hx = Math.cos(this.angle), hy = Math.sin(this.angle);
           emitRipple(this.x, this.y, 1.8);
           emitSplash([{ x: this.x, y: this.y }], 1800, hx * 100, hy * 100, 1.1);
+          emitCrown(this.x, this.y, 10, 1.0);
           playWaterSound('splash', 0.3);
         }
 
@@ -2173,9 +2221,10 @@ export function createPondSimulation(THREE, input) {
           this.jump = null;
           this.state = 'WANDER';
           this.speed = 1.2;
-          emitRipple(this.x, this.y, 2.6);
-          emitRipple(this.x - Math.cos(this.angle) * 14, this.y - Math.sin(this.angle) * 14, 1.4);
+          emitRipple(this.x, this.y, 2.8);
+          emitRipple(this.x - Math.cos(this.angle) * 14, this.y - Math.sin(this.angle) * 14, 1.5);
           emitSplash([{ x: this.x, y: this.y }], 1800, 0, 0, 1.4);
+          emitCrown(this.x, this.y, 18, 1.2);
           playWaterSound('splash', 0.35);
         }
 
@@ -2184,9 +2233,13 @@ export function createPondSimulation(THREE, input) {
         }
 
         isAirborne() {
-          if (!this.jump) return false;
+          return Boolean(this.jump) && this.jumpProgress() > 0.01 && this.jumpProgress() < 0.99;
+        }
+
+        isUnderwaterVisible() {
+          if (!this.jump) return true;
           const p = this.jumpProgress();
-          return p > 0.06 && p < 0.94;
+          return p < 0.1 || p > 0.9;
         }
 
         draw(ctx) {
@@ -2604,7 +2657,7 @@ export function createPondSimulation(THREE, input) {
         uwCtx.scale(dpr, dpr);
         fishes.forEach(fish => {
         fish.update(dt);
-        if (!fish.isAirborne()) fish.draw(uwCtx);
+        if (fish.isUnderwaterVisible()) fish.draw(uwCtx);
         });
 
         // Render Floating Pellets & Petals
@@ -2627,27 +2680,51 @@ export function createPondSimulation(THREE, input) {
       function drawAirborneKoi(ctx) {
         fishes.forEach(fish => {
           if (!fish.isAirborne()) return;
-          const arc = Math.sin(fish.jumpProgress() * Math.PI);
+          const p = fish.jumpProgress();
+          const arc = Math.sin(p * Math.PI);
           const lift = arc * fish.jump.height;
-          const scale = 1 + arc * 0.35;
+          const pitch = Math.abs(1 - 2 * p);               // 1 = steep (takeoff/landing), 0 = level (apex)
+          const grow = 1 + arc * 0.4;                      // closer to the "camera"
+          const squash = 1 - 0.3 * pitch;                  // foreshortened along its heading when pitched
+          const fade = Math.min(1, arc * 5);               // crossfade with the underwater copy
           const cx = fish.spine[4].x, cy = fish.spine[4].y;
 
-          // shadow stays on the water, drifting away as the koi rises
+          // Shadow: follows the curled body, drifts away and softens as the koi rises
           ctx.save();
-          ctx.fillStyle = `rgba(2, 10, 16, ${(0.16 + 0.1 * arc).toFixed(3)})`;
-          ctx.translate(cx + 6 + lift * 0.35, cy + 8 + lift * 0.5);
-          ctx.rotate(fish.angle);
-          ctx.beginPath();
-          ctx.ellipse(0, 0, fish.length * 0.5, fish.length * 0.14, 0, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.globalAlpha = (0.32 - 0.14 * arc) * fade;
+          ctx.strokeStyle = '#020a10';
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          const sx = 6 + lift * 0.45, sy = 8 + lift * 0.65;
+          for (let i = 0; i < fish.numSegments - 1; i++) {
+            const a = fish.spine[i], b = fish.spine[i + 1];
+            ctx.lineWidth = fish.bodyWidths[i] * (1.5 - 0.3 * arc);
+            ctx.beginPath();
+            ctx.moveTo(a.x + sx, a.y + sy);
+            ctx.lineTo(b.x + sx, b.y + sy);
+            ctx.stroke();
+          }
           ctx.restore();
 
-          // the koi itself, lifted and enlarged
+          // Koi: lifted, scaled, foreshortened
           ctx.save();
+          ctx.globalAlpha = fade;
           ctx.translate(cx, cy - lift);
-          ctx.scale(scale, scale);
+          ctx.rotate(fish.angle);
+          ctx.scale(grow * squash, grow);
+          ctx.rotate(-fish.angle);
           ctx.translate(-cx, -cy);
           fish.draw(ctx);
+
+          // Wet glints along the back
+          ctx.fillStyle = `rgba(255, 255, 255, ${(0.5 * arc).toFixed(3)})`;
+          [1, 3, 5].forEach(idx => {
+            const s = fish.spine[idx];
+            ctx.beginPath();
+            ctx.ellipse(s.x - 2, s.y - 2, fish.bodyWidths[idx] * 0.55, fish.bodyWidths[idx] * 0.16,
+              fish.angle, 0, Math.PI * 2);
+            ctx.fill();
+          });
           ctx.restore();
         });
       }
