@@ -1097,7 +1097,7 @@ export function createPondSimulation(THREE, input) {
         const ringWidthSq = 0.025 * 0.025; // same ring width as the water shader
         const flow = 0.35 + config.flowSpeed * 0.65;
         // Lilies close up at night and half-close at twilight
-        const flowerTarget = config.theme === 'night' ? 0.05 : config.theme === 'twilight' ? 0.6 : 1;
+        const flowerTarget = config.theme === 'night' ? 0.05 : config.theme === 'twilight' ? 0.6 : 1 - 0.4 * duskLevel;
 
         resolveLilyPadCollisions(nowSec);
         resolveLilyRockCollisions(nowSec);
@@ -1150,7 +1150,7 @@ export function createPondSimulation(THREE, input) {
             }
           });
 
-          if (whiteKoi && whiteKoi.depth < 0.9) {
+          if (whiteKoi && whiteKoi.depth < 0.9 && whiteKoi.phase !== 'LEAP') {
             const d = Math.hypot(whiteKoi.x - pad.x, whiteKoi.y - pad.y);
             if (d <= pad.radius + whiteKoi.length * 0.45) {
               const fishSpeed = whiteKoi.speed * 60;
@@ -1931,7 +1931,7 @@ export function createPondSimulation(THREE, input) {
         ctx.fillRect(-R * 1.2, -R * 1.2, R * 2.4, R * 2.4);
 
         // darker at night
-        const dim = ROCK_DIM[config.theme] ?? 0;
+        const dim = (ROCK_DIM[config.theme] ?? 0) + 0.2 * duskLevel;
         if (dim > 0) {
           ctx.fillStyle = `rgba(4, 12, 26, ${dim})`;
           ctx.fillRect(-R * 1.2, -R * 1.2, R * 2.4, R * 2.4);
@@ -2004,6 +2004,18 @@ export function createPondSimulation(THREE, input) {
           }
         }
         return false;
+      }
+
+      function isBodyClear(x, y, dx, dy, length, clearance) {
+        for (let distance = -25; distance <= length; distance += 15) {
+          if (isBlockedByObstacle(
+            x - dx * distance,
+            y - dy * distance,
+            clearance,
+            false
+          )) return false;
+        }
+        return true;
       }
 
       class KoiFish {
@@ -2109,7 +2121,7 @@ export function createPondSimulation(THREE, input) {
               : this.angle + Math.PI;
             this.speed = this.maxSpeed * 1.5;
             if (this.fleeTimer <= 0) this.state = 'WANDER';
-          } else if (!whiteKoi && foodPellets.some(food => !food.eaten)) {
+          } else if ((!whiteKoi || whiteKoi.isLeapEvent) && foodPellets.some(food => !food.eaten)) {
             // Food remains the priority; visitor attraction waits until all
             // available pellets have been eaten.
             let nearestFood = null;
@@ -2170,9 +2182,10 @@ export function createPondSimulation(THREE, input) {
             this.wanderLogic(frameScale);
           }
 
-          // Flow drift & position advance
-          this.x += (Math.cos(this.angle) * this.speed + config.flowSpeed * 0.2) * frameScale;
-          this.y += (Math.sin(this.angle) * this.speed + config.flowSpeed * 0.08) * frameScale;
+          // Flow drift & position advance (koi slow a little at dusk)
+          const pace = 1 - DUSK_FISH_SLOWDOWN * duskLevel;
+          this.x += (Math.cos(this.angle) * this.speed * pace + config.flowSpeed * 0.2) * frameScale;
+          this.y += (Math.sin(this.angle) * this.speed * pace + config.flowSpeed * 0.08) * frameScale;
 
           // Screen wraps
           const margin = 90;
@@ -2187,7 +2200,7 @@ export function createPondSimulation(THREE, input) {
           this.spine[0].x = this.x;
           this.spine[0].y = this.y;
 
-          this.swimPhase += this.swimFreq * (this.speed * 1.2) * frameScale;
+          this.swimPhase += this.swimFreq * (this.speed * 1.2 * pace) * frameScale;
           if (this.jump) this.swimPhase += 0.22 * frameScale;      // fast tail flicking in the air
 
           const curl = this.jump
@@ -2456,6 +2469,7 @@ export function createPondSimulation(THREE, input) {
       function updateKoiJumps(dt) {
         koiJumpTimer -= dt;
         if (koiJumpTimer > 0) return;
+        const frenzy = whiteKoi && !whiteKoi.isLeapEvent;
         koiJumpTimer = whiteKoi
           ? 2.5 + Math.random() * 3
           : 6 + Math.random() * 14;                  // seconds until the next leap event
@@ -2493,6 +2507,11 @@ export function createPondSimulation(THREE, input) {
       const WHITE_KOI_SIZE_MULT = 4;
       const WHITE_KOI_STAY = 10.0;
       const WHITE_KOI_DIVE_TIME = 2.6;
+      const WHITE_KOI_LEAP_CHECK_SECONDS = 30;  // how often the game rolls the dice
+      const WHITE_KOI_LEAP_CHANCE = 0.05;       // per roll → roughly once every ~10 min
+      const LEAP_RISE_DISTANCE = 320;           // how far below/behind the leap spot it starts rising
+      const LEAP_TRAVEL = 360;                  // approx. distance covered in the air
+      let leapEventTimer = WHITE_KOI_LEAP_CHECK_SECONDS;
 
       let whiteKoi = null;
       let whiteKoiCooldown = 0;
@@ -2581,6 +2600,103 @@ export function createPondSimulation(THREE, input) {
           this.diveAngle = this.angle;
           this.finished = false;
           this.detailPhase = Math.random() * Math.PI * 2;
+          this.isLeapEvent = false;
+          this.leapT = 0;
+          this.leapDuration = 1.6;
+          this.leapHeight = 0;
+          this.leapCurlDir = 1;
+          this.dripT = 0;
+          this.cruiseTimer = 0;
+          this.alphaMul = 1;
+        }
+
+        leapProgress() {
+          return this.phase === 'LEAP' ? Math.min(1, this.leapT / this.leapDuration) : 0;
+        }
+
+        isLeaping() {
+          const p = this.leapProgress();
+          return this.phase === 'LEAP' && p > 0.01 && p < 0.99;
+        }
+
+        // Hidden from the underwater layer while airborne (drawn on the foreground instead)
+        isUnderwaterVisible() {
+          if (this.phase !== 'LEAP') return true;
+          const p = this.leapProgress();
+          return p < 0.1 || p > 0.9;
+        }
+
+        chooseLeapLanding() {
+          const width = window.innerWidth;
+          const height = window.innerHeight;
+          const clearance = this.bodyWidths[2] + 10;
+          const distances = [
+            LEAP_TRAVEL,
+            LEAP_TRAVEL * 0.75,
+            LEAP_TRAVEL * 1.15,
+            LEAP_TRAVEL * 0.55
+          ];
+          const angleOffsets = [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8];
+
+          for (const distance of distances) {
+            for (const offset of angleOffsets) {
+              const angle = this.angle + offset;
+              const dx = Math.cos(angle);
+              const dy = Math.sin(angle);
+              const x = this.x + dx * distance;
+              const y = this.y + dy * distance;
+              if (x < 60 || x > width - 60 || y < 60 || y > height - 60) continue;
+              if (isBodyClear(x, y, dx, dy, this.length, clearance)) {
+                return { x, y, angle };
+              }
+            }
+          }
+          return null;
+        }
+
+        startLeap() {
+          const landing = this.chooseLeapLanding();
+          if (!landing) return false;
+
+          this.phase = 'LEAP';
+          this.leapT = 0;
+          this.leapDuration = 1.5 + Math.random() * 0.2;
+          this.leapHeight = 70 + this.length * 0.4;
+          this.leapCurlDir = Math.random() < 0.5 ? -1 : 1;
+          this.angle = landing.angle;
+          this.leapStart = { x: this.x, y: this.y };
+          this.leapEnd = { x: landing.x, y: landing.y };
+          this.leapSpeed = Math.hypot(
+            landing.x - this.x,
+            landing.y - this.y
+          ) / this.leapDuration / 60;
+          this.speed = this.leapSpeed;
+          this.depth = 0;
+          this.dripT = 0;
+          const hx = Math.cos(this.angle);
+          const hy = Math.sin(this.angle);
+          emitRipple(this.x, this.y, 3.4);
+          emitRipple(this.x - hx * 20, this.y - hy * 20, 2.0);
+          emitSplash([{ x: this.x, y: this.y }], 2600, hx * 100, hy * 100, 1.8);
+          emitCrown(this.x, this.y, 30, 1.6);
+          emitSplashWave(this.x, this.y, hx, hy, 4.0);
+          playWaterSound('splash', 0.6);
+          return true;
+        }
+
+        finishLeap() {
+          this.phase = 'CRUISE';
+          this.cruiseTimer = 5 + Math.random() * 3;   // seconds swimming around at the surface
+          this.wakeTimer = 0.3;
+          this.roam = null;
+          const hx = Math.cos(this.angle);
+          const hy = Math.sin(this.angle);
+          emitRipple(this.x, this.y, 4.2);
+          emitRipple(this.x - hx * 24, this.y - hy * 24, 2.4);
+          emitSplash([{ x: this.x, y: this.y }], 2600, 0, 0, 2.0);
+          emitCrown(this.x, this.y, 36, 1.7);
+          emitSplashWave(this.x, this.y, hx, hy, 4.5);
+          playWaterSound('splash', 0.6);
         }
 
         scatterNearby() {
@@ -2622,6 +2738,7 @@ export function createPondSimulation(THREE, input) {
 
         update(dt) {
           const frameScale = dt * 60;
+          let isLeapFrame = this.phase === 'LEAP';
           this.clock += dt;
           this.wakeTimer -= dt;
 
@@ -2629,6 +2746,7 @@ export function createPondSimulation(THREE, input) {
           let turn = 0.05;
           let targetSpeed = 2;
           let tailAmplitude = 0.16;
+          let curl = 0;
 
           if (this.phase === 'RISE') {
             const dx = this.target.x - this.x;
@@ -2636,7 +2754,7 @@ export function createPondSimulation(THREE, input) {
             const dist = Math.hypot(dx, dy);
             wantedAngle = Math.atan2(dy, dx);
             turn = 0.12;
-            targetSpeed = dist > this.length * 1.4 ? 5.4 : 6.6;
+            targetSpeed = this.isLeapEvent ? 8.5 : (dist > this.length * 1.4 ? 5.4 : 6.6);
             tailAmplitude = 0.16;
             this.depth = Math.pow(Math.min(1, dist / this.startDist), 1.3);
             this.scatterNearby();
@@ -2645,7 +2763,19 @@ export function createPondSimulation(THREE, input) {
               this.wakeTimer = 0.16;
               emitRipple(this.x, this.y, 0.4 + 1.4 * (1 - this.depth));
             }
-            if (dist < this.length * 0.3) this.arrive();
+            if (dist < this.length * 0.3) {
+              if (!this.isLeapEvent) {
+                this.arrive();
+              } else if (this.startLeap()) {
+                isLeapFrame = true;
+                wantedAngle = this.angle;
+                turn = 0;
+                targetSpeed = this.leapSpeed;
+                tailAmplitude = 0.2;
+              } else {
+                this.arrive();
+              }
+            }
           } else if (this.phase === 'EAT') {
             this.depth += (0 - this.depth) * Math.min(1, frameScale * 0.2);
             this.stayTimer -= dt;
@@ -2708,6 +2838,98 @@ export function createPondSimulation(THREE, input) {
               emitRipple(this.x, this.y, 0.9);
             }
             if (this.stayTimer <= 0) this.startDive();
+          } else if (this.phase === 'LEAP') {
+            this.leapT += dt;
+            const p = Math.min(1, this.leapT / this.leapDuration);
+            const arc = Math.sin(p * Math.PI);
+            this.depth = 0;
+            wantedAngle = this.angle;       // flies dead straight
+            turn = 0;
+            targetSpeed = this.leapSpeed;
+            tailAmplitude = 0.2;
+            curl = this.leapCurlDir * 0.9 * arc;   // body arches mid-air
+            this.x = this.leapStart.x + (this.leapEnd.x - this.leapStart.x) * p;
+            this.y = this.leapStart.y + (this.leapEnd.y - this.leapStart.y) * p;
+
+            // water streaming off the body
+            this.dripT -= dt;
+            if (this.dripT <= 0 && droplets.length < 420) {
+              this.dripT = 0.012;
+              for (let k = 0; k < 2; k++) {
+                const s = this.spine[1 + Math.floor(Math.random() * (this.numSegments - 1))];
+                const fwd = this.speed * 60 * 0.5;
+                droplets.push({
+                  x: s.x + (Math.random() - 0.5) * 14,
+                  y: s.y + (Math.random() - 0.5) * 14,
+                  vx: Math.cos(this.angle) * fwd + (Math.random() - 0.5) * 50,
+                  vy: Math.sin(this.angle) * fwd + (Math.random() - 0.5) * 50,
+                  h: arc * this.leapHeight + 2,
+                  vh: (Math.random() - 0.3) * 80,
+                  r: 1.4 + Math.random() * 1.8,
+                  ripple: Math.random() < 0.2,
+                  rippleIntensity: 0.25
+                });
+              }
+            }
+            if (p >= 1) this.finishLeap();
+          } else if (this.phase === 'CRUISE') {
+            this.depth += (0 - this.depth) * Math.min(1, frameScale * 0.2);
+            this.cruiseTimer -= dt;
+
+            // Same appetite as the frenzy koi: go for the nearest pellet in range
+            let nearestFood = null;
+            let minDist = 350;
+            for (const food of foodPellets) {
+              if (food.eaten) continue;
+              const distance = Math.hypot(food.x - this.x, food.y - this.y);
+              if (distance < minDist) {
+                minDist = distance;
+                nearestFood = food;
+              }
+            }
+
+            if (nearestFood) {
+              this.roam = null;
+              if (minDist > this.length * 0.5) {
+                wantedAngle = Math.atan2(nearestFood.y - this.y, nearestFood.x - this.x);
+                turn = 0.08;
+              } else {
+                wantedAngle = this.angle;
+                turn = 0;
+              }
+              targetSpeed = 2;
+              tailAmplitude = 0.16;
+
+              if (minDist < 50) {
+                nearestFood.eaten = true;
+                emitRipple(nearestFood.x, nearestFood.y, 1.2);
+                playWaterSound('nibble', 0.5);
+                // let it finish the meal before diving
+                this.cruiseTimer = Math.max(this.cruiseTimer, 2);
+              }
+            } else {
+              const width = window.innerWidth;
+              const height = window.innerHeight;
+              if (!this.roam ||
+                Math.hypot(this.roam.x - this.x, this.roam.y - this.y) < this.length * 0.4) {
+                let tries = 0, x, y;
+                do {
+                  x = width * (0.15 + Math.random() * 0.7);
+                  y = height * (0.15 + Math.random() * 0.7);
+                } while (Math.hypot(x - this.x, y - this.y) < this.length * 1.5 && ++tries < 8);
+                this.roam = { x, y };
+              }
+              wantedAngle = Math.atan2(this.roam.y - this.y, this.roam.x - this.x);
+              turn = 0.03;
+              targetSpeed = 2.3;
+              tailAmplitude = 0.16;
+            }
+
+            if (this.wakeTimer <= 0) {
+              this.wakeTimer = 0.35;
+              emitRipple(this.x, this.y, 1.1);
+            }
+            if (this.cruiseTimer <= 0) this.startDive();
           } else if (this.phase === 'DIVE') {
             this.diveT += dt;
             const progress = Math.min(1, this.diveT / WHITE_KOI_DIVE_TIME);
@@ -2730,10 +2952,12 @@ export function createPondSimulation(THREE, input) {
           this.angle += angleDiff * Math.min(1, turn * frameScale);
           this.speed += (targetSpeed - this.speed) * Math.min(1, 0.07 * frameScale);
 
-          this.x += (Math.cos(this.angle) * this.speed + config.flowSpeed * 0.2) * frameScale;
-          this.y += (Math.sin(this.angle) * this.speed + config.flowSpeed * 0.08) * frameScale;
+          if (!isLeapFrame) {
+            this.x += (Math.cos(this.angle) * this.speed + config.flowSpeed * 0.2) * frameScale;
+            this.y += (Math.sin(this.angle) * this.speed + config.flowSpeed * 0.08) * frameScale;
+          }
 
-          pushFishOutOfRock(this);
+          if (!isLeapFrame) pushFishOutOfRock(this);
           this.x = Math.max(-60, Math.min(window.innerWidth + 60, this.x));
           this.y = Math.max(-60, Math.min(window.innerHeight + 60, this.y));
 
@@ -2743,13 +2967,25 @@ export function createPondSimulation(THREE, input) {
             ? (this.speed > 0.5 ? 0.008 : 0.003)
             : this.swimFreq;
           this.swimPhase += swimFrequency * (this.speed * 1.2) * frameScale;
+          if (this.phase === 'LEAP') this.swimphase += 0.2 * frameScale;
 
           for (let i = 1; i < this.numSegments; i++) {
             const previous = this.spine[i - 1];
             const current = this.spine[i];
             let segmentAngle = Math.atan2(current.y - previous.y, current.x - previous.x);
-            segmentAngle += Math.sin(this.swimPhase - i * 0.45) *
-              tailAmplitude * (i / this.numSegments);
+            if (isLeapFrame) {
+              const segmentProgress = i / this.numSegments;
+              const desiredAngle = this.angle + Math.PI +
+                Math.sin(this.swimPhase - i * 0.45) * tailAmplitude * segmentProgress +
+                curl * segmentProgress;
+              let angleDiff = desiredAngle - segmentAngle;
+              while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+              while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+              segmentAngle += angleDiff * Math.min(1, 0.35 * frameScale);
+            } else {
+              segmentAngle += Math.sin(this.swimPhase - i * 0.45) *
+                tailAmplitude * (i / this.numSegments);
+            }
             current.x = previous.x + Math.cos(segmentAngle) * this.segLength;
             current.y = previous.y + Math.sin(segmentAngle) * this.segLength;
           }
@@ -2872,7 +3108,7 @@ export function createPondSimulation(THREE, input) {
 
         drawMajestic(ctx) {
           const visibility = 1 - this.depth;
-          const alpha = Math.min(1, visibility * 1.7);
+          const alpha = Math.min(1, visibility * 1.7) * this.alphaMul;
           if (alpha < 0.01) return;
           const scale = 0.72 + 0.28 * visibility;
           const cx = this.spine[4].x;
@@ -2971,12 +3207,259 @@ export function createPondSimulation(THREE, input) {
 
       function updateWhiteKoi(dt) {
         whiteKoiCooldown = Math.max(0, whiteKoiCooldown - dt);
-        if (!whiteKoi) return;
+
+        if (!whiteKoi) {
+          leapEventTimer -= dt;
+          if (leapEventTimer <= 0) {
+            leapEventTimer = WHITE_KOI_LEAP_CHECK_SECONDS;
+            if (whiteKoiCooldown <= 0 && Math.random() < WHITE_KOI_LEAP_CHANCE) {
+              summonLeapingWhiteKoi();
+            }
+          }
+          return;
+        }
+
         whiteKoi.update(dt);
         if (whiteKoi.finished) {
           whiteKoi = null;
           whiteKoiCooldown = WHITE_KOI_COOLDOWN;
         }
+      }
+
+      function summonLeapingWhiteKoi() {
+        if (whiteKoi) return false;
+        const W = window.innerWidth, H = window.innerHeight;
+        const avgLen = fishes.length
+          ? fishes.reduce((s, f) => s + f.length, 0) / fishes.length
+          : 55;
+        const clearance = avgLen * WHITE_KOI_SIZE_MULT * 0.3;
+        const bodyLength = avgLen * WHITE_KOI_SIZE_MULT;
+
+        // Find a take-off spot and a straight flight line whose landing is on-screen and not on a rock
+        let plan = null;
+        for (let tries = 0; tries < 30 && !plan; tries++) {
+          const tx = W * (0.2 + Math.random() * 0.6);
+          const ty = H * (0.2 + Math.random() * 0.6);
+          const a = Math.random() * Math.PI * 2;
+          const dx = Math.cos(a), dy = Math.sin(a);
+          const spawn = { x: tx - dx * LEAP_RISE_DISTANCE, y: ty - dy * LEAP_RISE_DISTANCE };
+          const land = { x: tx + dx * LEAP_TRAVEL, y: ty + dy * LEAP_TRAVEL };
+          const inside = p => p.x > 60 && p.x < W - 60 && p.y > 60 && p.y < H - 60;
+          if (!inside(spawn) || !inside(land)) continue;
+          if (!isBodyClear(tx, ty, dx, dy, bodyLength, clearance) ||
+              !isBodyClear(land.x, land.y, dx, dy, bodyLength, clearance)) continue;
+          plan = { spawn, target: { x: tx, y: ty } };
+        }
+        if (!plan) return false;
+
+        whiteKoi = new WhiteKoi(plan.spawn, plan.target);
+        whiteKoi.isLeapEvent = true;
+        emitRipple(plan.spawn.x, plan.spawn.y, 1.0);
+        return true;
+      }
+
+      // --------------------------------------------------------------------
+      // EVENT: SUNSET DRIFT + FIREFLIES
+      // --------------------------------------------------------------------
+      const DUSK_FADE_IN = 14;
+      const DUSK_HOLD = 45;
+      const DUSK_FADE_OUT = 14;
+      const DUSK_FISH_SLOWDOWN = 0.18;     // koi lose up to 18% speed at full dusk
+      const FIREFLY_MAX = 14;
+      const FIREFLY_AVOID_RADIUS = 170;    // px
+
+      let duskPhase = 'IDLE';              // IDLE, FADE_IN, HOLD, FADE_OUT
+      let duskTimer = 0;
+      let duskCooldown = 40 + Math.random() * 50;
+      let duskLevel = 0;                   // 0 = normal, 1 = full sunset/twilight
+      let activeVisitors = [];
+
+      const duskBase = new THREE.Color();
+      const duskDeep = new THREE.Color();
+      const duskSky = new THREE.Color();
+      const SUNSET_SKY = new THREE.Color('#ff9466');
+
+      const duskSmooth = v => v * v * (3 - 2 * v);
+      const clamp01 = v => Math.max(0, Math.min(1, v));
+
+      function startDusk() {
+        if (duskPhase !== 'IDLE') return false;
+        if (config.theme === 'night' || config.theme === 'twilight') return false;
+        duskPhase = 'FADE_IN';
+        duskTimer = 0;
+        return true;
+      }
+
+      function updateDusk(dt) {
+        if (duskPhase === 'IDLE') {
+          duskCooldown -= dt;
+          if (duskCooldown <= 0) {
+            if (!startDusk()) duskCooldown = 30;   // wrong theme: try again later
+          }
+        } else {
+          duskTimer += dt;
+          if (duskPhase === 'FADE_IN') {
+            duskLevel = duskSmooth(clamp01(duskTimer / DUSK_FADE_IN));
+            if (duskTimer >= DUSK_FADE_IN) { duskPhase = 'HOLD'; duskTimer = 0; }
+          } else if (duskPhase === 'HOLD') {
+            duskLevel = 1;
+            if (duskTimer >= DUSK_HOLD) { duskPhase = 'FADE_OUT'; duskTimer = 0; }
+          } else if (duskPhase === 'FADE_OUT') {
+            duskLevel = 1 - duskSmooth(clamp01(duskTimer / DUSK_FADE_OUT));
+            if (duskTimer >= DUSK_FADE_OUT) {
+              duskPhase = 'IDLE';
+              duskLevel = 0;
+              duskCooldown = 90 + Math.random() * 120;
+            }
+          }
+        }
+        applyDuskAtmosphere();
+      }
+
+      // Blends the selected theme toward twilight. Sky goes sunset-orange first, then pink.
+      function applyDuskAtmosphere() {
+        const t = themes[config.theme];
+        const k = (config.theme === 'night' || config.theme === 'twilight') ? 0 : duskLevel;
+        waterUniforms.uWaterBase.value = duskBase.copy(t.waterBase).lerp(themes.twilight.waterBase, k);
+        waterUniforms.uWaterDeep.value = duskDeep.copy(t.waterDeep).lerp(themes.twilight.waterDeep, k);
+        waterUniforms.uSkyColor.value = duskSky.copy(t.skyColor)
+          .lerp(SUNSET_SKY, duskSmooth(clamp01(k / 0.6)))
+          .lerp(themes.twilight.skyColor, duskSmooth(clamp01((k - 0.6) / 0.4)) * 0.8);
+      }
+
+      function drawDuskWash(ctx, w, h) {
+        if (duskLevel < 0.01) return;
+        const g = ctx.createLinearGradient(0, h, 0, 0);
+        g.addColorStop(0, `rgba(255, 110, 60, ${(0.10 * duskLevel).toFixed(3)})`);
+        g.addColorStop(1, `rgba(70, 30, 110, ${(0.10 * duskLevel).toFixed(3)})`);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // ---- Fireflies ----
+      class Firefly {
+        constructor() {
+          this.on = false;
+          this.alpha = 0;
+          this.x = 0; this.y = 0; this.vx = 0; this.vy = 0;
+          this.heading = 0; this.turn = 0;
+          this.cruise = 18 + Math.random() * 16;
+          this.phase = Math.random() * Math.PI * 2;
+          this.blinkRate = 1.4 + Math.random() * 1.2;
+        }
+
+        spawn() {
+          this.on = true;
+          this.x = 60 + Math.random() * (window.innerWidth - 120);
+          this.y = 60 + Math.random() * (window.innerHeight - 120);
+          this.heading = Math.random() * Math.PI * 2;
+          this.vx = Math.cos(this.heading) * this.cruise;
+          this.vy = Math.sin(this.heading) * this.cruise;
+        }
+
+        update(dt, points) {
+          this.alpha += ((this.on ? 1 : 0) - this.alpha) * Math.min(1, dt * 1.2);
+          if (this.alpha < 0.01 && !this.on) return;
+
+          // lazy wandering
+          this.turn += (Math.random() - 0.5) * 6 * dt;
+          this.turn = Math.max(-1.2, Math.min(1.2, this.turn));
+          this.heading += this.turn * dt;
+          const desiredX = Math.cos(this.heading) * this.cruise;
+          const desiredY = Math.sin(this.heading) * this.cruise;
+          const follow = Math.min(1, dt * 1.5);
+          this.vx += (desiredX - this.vx) * follow;
+          this.vy += (desiredY - this.vy) * follow;
+
+          // flee from hands / pointer
+          let fx = 0, fy = 0, scared = false;
+          for (const p of points) {
+            const dx = this.x - p.x, dy = this.y - p.y;
+            const d = Math.hypot(dx, dy);
+            if (d >= FIREFLY_AVOID_RADIUS) continue;
+            const push = Math.pow(1 - d / FIREFLY_AVOID_RADIUS, 2);
+            const inv = d > 0.001 ? 1 / d : 0;
+            fx += (d > 0.001 ? dx * inv : Math.cos(this.heading)) * push;
+            fy += (d > 0.001 ? dy * inv : Math.sin(this.heading)) * push;
+            scared = true;
+          }
+          this.vx += fx * 520 * dt;
+          this.vy += fy * 520 * dt;
+
+          // soft screen edges
+          const m = 40, W = window.innerWidth, H = window.innerHeight;
+          let walled = false;
+          if (this.x < m) { this.vx += 140 * dt; walled = true; }
+          if (this.x > W - m) { this.vx -= 140 * dt; walled = true; }
+          if (this.y < m) { this.vy += 140 * dt; walled = true; }
+          if (this.y > H - m) { this.vy -= 140 * dt; walled = true; }
+
+          const speed = Math.hypot(this.vx, this.vy);
+          const cap = scared ? 190 : 60;
+          if (speed > cap) { this.vx *= cap / speed; this.vy *= cap / speed; }
+
+          // when scared or pushed off a wall, keep heading along the escape direction
+          if (scared || walled) this.heading = Math.atan2(this.vy, this.vx);
+
+          this.x += this.vx * dt;
+          this.y += this.vy * dt;
+        }
+
+        draw(ctx, t) {
+          if (this.alpha < 0.01) return;
+          const blink = 0.25 + 0.75 * Math.pow(Math.max(0, Math.sin(t * this.blinkRate + this.phase)), 3);
+          const a = this.alpha * blink;
+          const lift = 16 + Math.sin(t * 1.3 + this.phase) * 4;   // hovers above the water
+          const gy = this.y - lift;
+
+          // faint reflection on the water
+          let g = ctx.createRadialGradient(this.x, this.y + 4, 0, this.x, this.y + 4, 10);
+          g.addColorStop(0, `rgba(210, 255, 130, ${(a * 0.22).toFixed(3)})`);
+          g.addColorStop(1, 'rgba(210, 255, 130, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(this.x, this.y + 4, 10, 0, Math.PI * 2); ctx.fill();
+
+          // glow
+          g = ctx.createRadialGradient(this.x, gy, 0, this.x, gy, 18);
+          g.addColorStop(0, `rgba(235, 255, 150, ${(a * 0.85).toFixed(3)})`);
+          g.addColorStop(0.35, `rgba(200, 255, 110, ${(a * 0.3).toFixed(3)})`);
+          g.addColorStop(1, 'rgba(200, 255, 110, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(this.x, gy, 18, 0, Math.PI * 2); ctx.fill();
+
+          // bright core
+          ctx.fillStyle = `rgba(255, 255, 220, ${Math.min(1, a * 1.2).toFixed(3)})`;
+          ctx.beginPath(); ctx.arc(this.x, gy, 1.6, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
+      const fireflies = Array.from({ length: FIREFLY_MAX }, () => new Firefly());
+
+      function updateFireflies(dt) {
+        // avoidance points: every hand landmark spot, or the pointer
+        const points = [];
+        activeVisitors.forEach(v => {
+          if (!v.active) return;
+          getVisitorFishSpots(v).forEach(p => points.push(p));
+        });
+
+        // how many should be alive right now (ramps up with dusk)
+        const target = Math.round(FIREFLY_MAX * duskSmooth(clamp01((duskLevel - 0.3) / 0.6)));
+        let live = fireflies.filter(f => f.on).length;
+        for (const f of fireflies) {
+          if (live < target && !f.on && f.alpha < 0.05) { f.spawn(); live++; }
+          else if (live > target && f.on) { f.on = false; live--; }
+        }
+
+        fireflies.forEach(f => f.update(dt, points));
+      }
+
+      function drawFireflies(ctx) {
+        const t = performance.now() / 1000;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        fireflies.forEach(f => f.draw(ctx, t));
+        ctx.restore();
       }
 
         function assignVisitorTargets() {
@@ -3241,7 +3724,7 @@ export function createPondSimulation(THREE, input) {
           uwCtx.fill();
         });
 
-        if (whiteKoi) whiteKoi.drawMajestic(uwCtx);
+        if (whiteKoi && whiteKoi.isUnderwaterVisible()) whiteKoi.drawMajestic(uwCtx);
 
         uwCtx.restore();
 
@@ -3301,6 +3784,48 @@ export function createPondSimulation(THREE, input) {
         });
       }
 
+      function drawAirborneWhiteKoi(ctx) {
+        const k = whiteKoi;
+        if (!k || !k.isLeaping()) return;
+        const p = k.leapProgress();
+        const arc = Math.sin(p * Math.PI);
+        const lift = arc * k.leapHeight;
+        const pitch = Math.abs(1 - 2 * p);
+        const grow = 1 + arc * 0.35;
+        const squash = 1 - 0.25 * pitch;
+        const fade = Math.min(1, arc * 5);
+        const cx = k.spine[4].x, cy = k.spine[4].y;
+
+        // shadow drifts away and softens as the koi rises
+        ctx.save();
+        ctx.globalAlpha = (0.3 - 0.12 * arc) * fade;
+        ctx.strokeStyle = '#020a10';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const sx = 8 + lift * 0.45, sy = 10 + lift * 0.65;
+        for (let i = 0; i < k.numSegments - 1; i++) {
+          const a = k.spine[i], b = k.spine[i + 1];
+          ctx.lineWidth = k.bodyWidths[i] * (1.5 - 0.3 * arc);
+          ctx.beginPath();
+          ctx.moveTo(a.x + sx, a.y + sy);
+          ctx.lineTo(b.x + sx, b.y + sy);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // the koi itself: lifted, enlarged, foreshortened
+        ctx.save();
+        ctx.translate(cx, cy - lift);
+        ctx.rotate(k.angle);
+        ctx.scale(grow * squash, grow);
+        ctx.rotate(-k.angle);
+        ctx.translate(-cx, -cy);
+        k.alphaMul = fade;
+        k.drawMajestic(ctx);
+        k.alphaMul = 1;
+        ctx.restore();
+      }
+
       function renderForegroundScene(dt, visitors = []) {
         const width = window.innerWidth;
         const height = window.innerHeight;
@@ -3346,6 +3871,7 @@ export function createPondSimulation(THREE, input) {
         });
 
         drawAirborneKoi(foregroundCtx);
+        drawAirborneWhiteKoi(foregroundCtx);
 
         // water droplets flung off the hand
         droplets.forEach(d => {
@@ -3362,6 +3888,9 @@ export function createPondSimulation(THREE, input) {
           foregroundCtx.arc(d.x - d.r * 0.3, d.y - d.h - d.r * 0.3, d.r * 0.35, 0, Math.PI * 2);
           foregroundCtx.fill();
         });
+
+        drawDuskWash(foregroundCtx, width, height);
+        drawFireflies(foregroundCtx);
       }
 
       // --------------------------------------------------------------------
@@ -3439,6 +3968,7 @@ export function createPondSimulation(THREE, input) {
 
           const inputState = input.update();
           const visitorInputs = inputState.visitors ?? [];
+          activeVisitors = visitorInputs;
           updateVisitorIdleDetection(visitorInputs, dt);
           assignVisitorTargets();
           visitorInputs.forEach(visitor => {
@@ -3451,6 +3981,8 @@ export function createPondSimulation(THREE, input) {
           updateRocks(dt);
           updateKoiJumps(dt);
           updateWhiteKoi(dt);
+          updateDusk(dt);
+          updateFireflies(dt);
           renderUnderwaterScene(dt, visitorInputs);
           renderForegroundScene(dt, visitorInputs);
           renderRockReflection();
@@ -3555,6 +4087,10 @@ export function createPondSimulation(THREE, input) {
           }
         });
 
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 't' || e.key === 'T') startDusk();   // manual sunset trigger for testing
+        });
+
         // Window Resizing
         window.addEventListener('resize', () => {
           const previousWidth = decorationViewportWidth;
@@ -3592,6 +4128,9 @@ export function createPondSimulation(THREE, input) {
       syncFishCount();
       setupUI();
 
+      window.addEventListener('keydown', e => {
+        if (e.key === 'l' || e.key === 'L') summonLeapingWhiteKoi();
+      });
       // Kick off WebGL Render Loop
       animate();
 }
