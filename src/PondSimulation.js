@@ -800,6 +800,7 @@ export function createPondSimulation(THREE, input) {
           size: 4 + Math.random() * 1.5,
           eaten: false
         });
+        checkFeedingFrenzy(x, y);
       }
 
       const LILY_PALETTES = [
@@ -1148,6 +1149,29 @@ export function createPondSimulation(THREE, input) {
               emitRipple(fish.x, fish.y, 0.22);
             }
           });
+
+          if (whiteKoi && whiteKoi.depth < 0.9) {
+            const d = Math.hypot(whiteKoi.x - pad.x, whiteKoi.y - pad.y);
+            if (d <= pad.radius + whiteKoi.length * 0.45) {
+              const fishSpeed = whiteKoi.speed * 60;
+              const hx = Math.cos(whiteKoi.angle), hy = Math.sin(whiteKoi.angle);
+              const nx = (pad.x - whiteKoi.x) / (d || 1);
+              const ny = (pad.y - whiteKoi.y) / (d || 1);
+              const k = Math.min(Math.max(fishSpeed / 180, 0.6), 1.8) * 210 * pad.agility;
+              pad.hvx += (hx * 0.7 + nx * 0.3) * k * step;
+              pad.hvy += (hy * 0.7 + ny * 0.3) * k * step;
+              pad.spin += (
+                ((whiteKoi.x - pad.x) * hy - (whiteKoi.y - pad.y) * hx) /
+                pad.radius
+              ) * 1.5 * step * pad.agility;
+
+              if (nowSec - (pad.lastWhiteKoiBump ?? -10) > 1.2) {
+                pad.lastWhiteKoiBump = nowSec;
+                pad.bounceV -= 2.0;
+                emitRipple(whiteKoi.x, whiteKoi.y, 0.75);
+              }
+            }
+          }
 
           // Small pads are light and lively, big pads are sluggish
           ax *= pad.agility;
@@ -1674,12 +1698,12 @@ export function createPondSimulation(THREE, input) {
 
       // While a visitor is standing on a rock, koi slide around it, not under it
       function pushFishOutOfRock(fish) {
+        const pad = fish.bodyWidths[2];            // keep the fat part of the body off the stone
         for (const rock of rocks) {
-          if (!rock.occupied) continue;
           const dx = fish.x - rock.x, dy = fish.y - rock.y;
           const c = Math.cos(-rock.rotation), s = Math.sin(-rock.rotation);
           const lx = dx * c - dy * s, ly = dx * s + dy * c;
-          const a = rock.r * 1.15, b = rock.r * rock.squash * 1.15;
+          const a = rock.r * 1.1 + pad, b = rock.r * rock.squash * 1.1 + pad;
           const k = Math.hypot(lx / a, ly / b);
           if (k >= 1) continue;
 
@@ -1966,6 +1990,22 @@ export function createPondSimulation(THREE, input) {
         { name: 'Asagi', base: '#457b9d', spots: '#e63946', secondary: '#e1e5f2' }
       ];
 
+      // True if (x, y) is inside a rock (or lily pad) once `clearance` px of margin is added.
+      function isBlockedByObstacle(x, y, clearance = 0, includePads = true) {
+        for (const rock of rocks) {
+          const dx = x - rock.x, dy = y - rock.y;
+          const c = Math.cos(-rock.rotation), s = Math.sin(-rock.rotation);
+          const lx = dx * c - dy * s, ly = dx * s + dy * c;
+          if (Math.hypot(lx / (rock.r + clearance), ly / (rock.r * rock.squash + clearance)) < 1) return true;
+        }
+        if (includePads && config.enableLilies) {
+          for (const pad of lilyPads) {
+            if (Math.hypot(x - pad.x, y - pad.y) < pad.radius + clearance) return true;
+          }
+        }
+        return false;
+      }
+
       class KoiFish {
         constructor() {
           this.reset(true);
@@ -2069,7 +2109,7 @@ export function createPondSimulation(THREE, input) {
               : this.angle + Math.PI;
             this.speed = this.maxSpeed * 1.5;
             if (this.fleeTimer <= 0) this.state = 'WANDER';
-          } else if (foodPellets.some(food => !food.eaten)) {
+          } else if (!whiteKoi && foodPellets.some(food => !food.eaten)) {
             // Food remains the priority; visitor attraction waits until all
             // available pellets have been eaten.
             let nearestFood = null;
@@ -2175,10 +2215,12 @@ export function createPondSimulation(THREE, input) {
           this.state = 'WANDER';
           this.changeTargetTimer -= frameScale;
           if (this.changeTargetTimer <= 0) {
-            this.target = {
-              x: 100 + Math.random() * (window.innerWidth - 200),
-              y: 100 + Math.random() * (window.innerHeight - 200)
-            };
+            let tx, ty, tries = 0;
+            do {
+              tx = 100 + Math.random() * (window.innerWidth - 200);
+              ty = 100 + Math.random() * (window.innerHeight - 200);
+            } while (isBlockedByObstacle(tx, ty, 30, false) && ++tries < 12);
+            this.target = { x: tx, y: ty };
             this.changeTargetTimer = 160 + Math.random() * 240;
           }
 
@@ -2200,12 +2242,33 @@ export function createPondSimulation(THREE, input) {
           playWaterSound('nibble', 0.4);
         }
 
+        // Jumps fly in a straight line, so sample along it for rocks and pads.
+        isJumpPathClear(speed, duration) {
+          const travel = speed * 60 * duration * 1.05;
+          const hx = Math.cos(this.angle), hy = Math.sin(this.angle);
+          const driftX = config.flowSpeed * 0.2 * 60 * duration;
+          const driftY = config.flowSpeed * 0.08 * 60 * duration;
+          const clearance = this.bodyWidths[2] + 10;
+          const end = travel + this.length * 0.3;
+          for (let d = 0; d <= end; d += 10) {
+            const f = Math.min(d / travel, 1);
+            if (isBlockedByObstacle(this.x + hx * d + driftX * f, this.y + hy * d + driftY * f, clearance)) {
+              return false;
+            }
+          }
+          return true;
+        }
+
         startJump() {
+          const duration = 1.0 + Math.random() * 0.4;
+          const speed = 2.3 + Math.random() * 0.5;
+          if (!this.isJumpPathClear(speed, duration)) return false;   // rock/pad in the way: don't jump
+
           this.state = 'JUMP';
           this.jump = {
             t: 0,
-            duration: 1.0 + Math.random() * 0.4,
-            speed: 2.3 + Math.random() * 0.5,
+            duration,
+            speed,
             height: 38 + this.length * 0.5,
             curlDir: Math.random() < 0.5 ? -1 : 1,
             dripT: 0
@@ -2215,6 +2278,7 @@ export function createPondSimulation(THREE, input) {
           emitSplash([{ x: this.x, y: this.y }], 1800, hx * 100, hy * 100, 1.1);
           emitCrown(this.x, this.y, 10, 1.0);
           playWaterSound('splash', 0.3);
+          return true;
         }
 
         land() {
@@ -2244,6 +2308,7 @@ export function createPondSimulation(THREE, input) {
 
         draw(ctx) {
           ctx.save();
+          const finOff = this.length * 0.2;
 
           // Compute left and right body contours
           const leftPts = [];
@@ -2270,13 +2335,14 @@ export function createPondSimulation(THREE, input) {
           ctx.fillStyle = 'rgba(245, 245, 245, 0.55)';
           const pFinBase = this.spine[2];
           const pFinAngle = Math.atan2(this.spine[3].y - this.spine[1].y, this.spine[3].x - this.spine[1].x);
-          const finWiggle = Math.sin(this.swimPhase * 1.4) * 0.2;
+          const finWiggleAmount = this.isWhiteKoi && this.phase === 'EAT' ? 0.008 : 0.2;
+          const finWiggle = Math.sin(this.swimPhase * 1.4) * finWiggleAmount;
 
           // Pectoral Fins
           ctx.beginPath();
           ctx.ellipse(
-            pFinBase.x + Math.cos(pFinAngle + Math.PI / 2) * 12,
-            pFinBase.y + Math.sin(pFinAngle + Math.PI / 2) * 12,
+            pFinBase.x + Math.cos(pFinAngle + Math.PI / 2) * finOff,
+            pFinBase.y + Math.sin(pFinAngle + Math.PI / 2) * finOff,
             this.length * 0.32, this.length * 0.11,
             pFinAngle + Math.PI / 3 + finWiggle, 0, Math.PI * 2
           );
@@ -2284,8 +2350,8 @@ export function createPondSimulation(THREE, input) {
 
           ctx.beginPath();
           ctx.ellipse(
-            pFinBase.x - Math.cos(pFinAngle + Math.PI / 2) * 12,
-            pFinBase.y - Math.sin(pFinAngle + Math.PI / 2) * 12,
+            pFinBase.x - Math.cos(pFinAngle + Math.PI / 2) * finOff,
+            pFinBase.y - Math.sin(pFinAngle + Math.PI / 2) * finOff,
             this.length * 0.32, this.length * 0.11,
             pFinAngle - Math.PI / 3 - finWiggle, 0, Math.PI * 2
           );
@@ -2318,8 +2384,8 @@ export function createPondSimulation(THREE, input) {
           ctx.moveTo(leftPts[0].x, leftPts[0].y);
 
           const headTip = {
-            x: this.spine[0].x + Math.cos(this.angle) * 9,
-            y: this.spine[0].y + Math.sin(this.angle) * 9
+            x: this.spine[0].x + Math.cos(this.angle) * this.length * 0.16,
+            y: this.spine[0].y + Math.sin(this.angle) * this.length * 0.16
           };
           ctx.quadraticCurveTo(headTip.x, headTip.y, rightPts[0].x, rightPts[0].y);
 
@@ -2364,12 +2430,12 @@ export function createPondSimulation(THREE, input) {
           ctx.arc(
             this.spine[0].x + Math.cos(this.angle + Math.PI / 3) * eyeDist,
             this.spine[0].y + Math.sin(this.angle + Math.PI / 3) * eyeDist,
-            2.3, 0, Math.PI * 2
+            this.length * 0.04, 0, Math.PI * 2
           );
           ctx.arc(
             this.spine[0].x + Math.cos(this.angle - Math.PI / 3) * eyeDist,
             this.spine[0].y + Math.sin(this.angle - Math.PI / 3) * eyeDist,
-            2.3, 0, Math.PI * 2
+            this.length * 0.04, 0, Math.PI * 2
           );
           ctx.fill();
 
@@ -2390,20 +2456,526 @@ export function createPondSimulation(THREE, input) {
       function updateKoiJumps(dt) {
         koiJumpTimer -= dt;
         if (koiJumpTimer > 0) return;
-        koiJumpTimer = 6 + Math.random() * 14;       // seconds until the next leap event
+        koiJumpTimer = whiteKoi
+          ? 2.5 + Math.random() * 3
+          : 6 + Math.random() * 14;                  // seconds until the next leap event
 
-        const count = Math.random() < 0.12 ? 2 : 1;  // rarely two at once
-        let pool = fishes.filter(f => !f.jump && f.pendingJump === null && f.state !== 'FLEE');
+        const count = Math.random() < (whiteKoi ? 0.3 : 0.12) ? 2 : 1;
+        let pool = fishes.filter(f =>
+          !f.jump &&
+          f.pendingJump === null &&
+          (whiteKoi || f.state !== 'FLEE')
+        );
         if (pool.length > 1) pool = pool.filter(f => f !== lastJumpFish);   // not the same koi twice in a row
 
         for (let i = 0; i < count && pool.length > 0; i++) {
-          const fish = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
           if (i === 0) {
-            lastJumpFish = fish;
-            fish.startJump();
+            let started = false;
+            while (pool.length > 0 && !started) {
+              const fish = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+              if (fish.startJump()) { lastJumpFish = fish; started = true; }
+            }
+            if (!started) koiJumpTimer = 1.0;   // nobody had a clear path, so try again soon
           } else {
-            fish.pendingJump = 0.2 + Math.random() * 0.5;   // second koi follows shortly after
+            const fish = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+            fish.pendingJump = 0.2 + Math.random() * 0.5;   // path is re-checked when it actually starts
           }
+        }
+      }
+
+      // --------------------------------------------------------------------
+      // RARE EVENT: THE WHITE KOI
+      // --------------------------------------------------------------------
+      const FRENZY_PELLETS = 10;
+      const FRENZY_RADIUS = 80;
+      const FRENZY_WINDOW = 4.0;
+      const WHITE_KOI_COOLDOWN = 30;
+      const WHITE_KOI_SIZE_MULT = 4;
+      const WHITE_KOI_STAY = 10.0;
+      const WHITE_KOI_DIVE_TIME = 2.6;
+
+      let whiteKoi = null;
+      let whiteKoiCooldown = 0;
+      let recentDrops = [];
+
+      function checkFeedingFrenzy(x, y) {
+        const now = performance.now() / 1000;
+        recentDrops.push({ x, y, t: now });
+        recentDrops = recentDrops.filter(drop => now - drop.t <= FRENZY_WINDOW);
+        if (whiteKoi || whiteKoiCooldown > 0) return;
+
+        const cluster = recentDrops.filter(drop => Math.hypot(drop.x - x, drop.y - y) <= FRENZY_RADIUS);
+        if (cluster.length >= FRENZY_PELLETS) {
+          const cx = cluster.reduce((sum, drop) => sum + drop.x, 0) / cluster.length;
+          const cy = cluster.reduce((sum, drop) => sum + drop.y, 0) / cluster.length;
+          recentDrops = [];
+          summonWhiteKoi(cx, cy);
+        }
+      }
+
+      function summonWhiteKoi(tx, ty) {
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+        let dx = width / 2 - tx;
+        let dy = height / 2 - ty;
+        let length = Math.hypot(dx, dy);
+
+        if (length < 120) {
+          const angle = Math.random() * Math.PI * 2;
+          dx = Math.cos(angle);
+          dy = Math.sin(angle);
+          length = 1;
+        }
+
+        const spawn = {
+          x: Math.min(width - 60, Math.max(60, tx + dx / length * 420)),
+          y: Math.min(height - 60, Math.max(60, ty + dy / length * 420))
+        };
+        whiteKoi = new WhiteKoi(spawn, { x: tx, y: ty });
+        koiJumpTimer = Math.min(koiJumpTimer, 1 + Math.random() * 2);
+        emitRipple(spawn.x, spawn.y, 1.0);
+      }
+
+      class WhiteKoi extends KoiFish {
+        constructor(spawn, target) {
+          super();
+          const averageLength = fishes.length
+            ? fishes.reduce((sum, fish) => sum + fish.length, 0) / fishes.length
+            : 55;
+
+          this.length = averageLength * WHITE_KOI_SIZE_MULT;
+          this.segLength = this.length / this.numSegments;
+          this.bodyWidths = [
+            0.18, 0.25, 0.26, 0.23, 0.19, 0.15, 0.11, 0.08, 0.05, 0.02
+          ].map(ratio => ratio * this.length);
+          this.pattern = {
+            name: 'Shiro Muji',
+            base: '#fffdf7',
+            spots: 'rgba(224, 241, 248, 0.28)',
+            secondary: null
+          };
+          this.isWhiteKoi = true;
+          this.roam = null;
+
+          this.target = { x: target.x, y: target.y };
+          this.x = spawn.x;
+          this.y = spawn.y;
+          this.angle = Math.atan2(target.y - spawn.y, target.x - spawn.x);
+          this.spine = [];
+          for (let i = 0; i < this.numSegments; i++) {
+            this.spine.push({
+              x: this.x - Math.cos(this.angle) * i * this.segLength,
+              y: this.y - Math.sin(this.angle) * i * this.segLength
+            });
+          }
+
+          this.startDist = Math.max(1, Math.hypot(target.x - spawn.x, target.y - spawn.y));
+          this.phase = 'RISE';
+          this.depth = 1;
+          this.speed = 2.5;
+          this.swimFreq = 0.07;
+          this.clock = 0;
+          this.wakeTimer = 0;
+          this.stayTimer = 0;
+          this.diveT = 0;
+          this.diveAngle = this.angle;
+          this.finished = false;
+          this.detailPhase = Math.random() * Math.PI * 2;
+        }
+
+        scatterNearby() {
+          fishes.forEach(fish => {
+            if (fish.jump || fish.state === 'FLEE') return;
+            if (Math.hypot(fish.x - this.x, fish.y - this.y) < this.length * 0.9) {
+              fish.state = 'FLEE';
+              fish.fleeFrom = { x: this.x, y: this.y };
+              fish.fleeTimer = 1.4 + Math.random() * 0.8;
+            }
+          });
+        }
+
+        arrive() {
+          this.phase = 'EAT';
+          this.stayTimer = WHITE_KOI_STAY;
+          this.wakeTimer = 0.3;
+          const hx = Math.cos(this.angle);
+          const hy = Math.sin(this.angle);
+          emitRipple(this.x, this.y, 3.6);
+          emitRipple(this.x - hx * 20, this.y - hy * 20, 2.2);
+          emitSplash([{ x: this.x, y: this.y }], 2600, hx * 100, hy * 100, 1.8);
+          emitCrown(this.x, this.y, 30, 1.6);
+          emitSplashWave(this.x, this.y, hx, hy, 4.5);
+          playWaterSound('splash', 0.6);
+        }
+
+        startDive() {
+          this.phase = 'DIVE';
+          this.diveT = 0;
+          const cx = window.innerWidth / 2;
+          const cy = window.innerHeight / 2;
+          this.diveAngle = Math.hypot(cx - this.x, cy - this.y) > 100
+            ? Math.atan2(cy - this.y, cx - this.x)
+            : this.angle;
+          const tail = this.spine[this.numSegments - 1];
+          emitRipple(tail.x, tail.y, 2.2);
+        }
+
+        update(dt) {
+          const frameScale = dt * 60;
+          this.clock += dt;
+          this.wakeTimer -= dt;
+
+          let wantedAngle = this.angle;
+          let turn = 0.05;
+          let targetSpeed = 2;
+          let tailAmplitude = 0.16;
+
+          if (this.phase === 'RISE') {
+            const dx = this.target.x - this.x;
+            const dy = this.target.y - this.y;
+            const dist = Math.hypot(dx, dy);
+            wantedAngle = Math.atan2(dy, dx);
+            turn = 0.12;
+            targetSpeed = dist > this.length * 1.4 ? 5.4 : 6.6;
+            tailAmplitude = 0.16;
+            this.depth = Math.pow(Math.min(1, dist / this.startDist), 1.3);
+            this.scatterNearby();
+
+            if (this.wakeTimer <= 0) {
+              this.wakeTimer = 0.16;
+              emitRipple(this.x, this.y, 0.4 + 1.4 * (1 - this.depth));
+            }
+            if (dist < this.length * 0.3) this.arrive();
+          } else if (this.phase === 'EAT') {
+            this.depth += (0 - this.depth) * Math.min(1, frameScale * 0.2);
+            this.stayTimer -= dt;
+            this.scatterNearby();
+
+            let nearestFood = null;
+            let minDist = 350;
+            for (const food of foodPellets) {
+              if (food.eaten) continue;
+              const distance = Math.hypot(food.x - this.x, food.y - this.y);
+              if (distance < minDist) {
+                minDist = distance;
+                nearestFood = food;
+              }
+            }
+
+            if (nearestFood) {
+              this.roam = null;
+              if (minDist > this.length * 0.5) {
+                const targetAngle = Math.atan2(nearestFood.y - this.y, nearestFood.x - this.x);
+                wantedAngle = targetAngle;
+                turn = 0.08;
+              } else {
+                wantedAngle = this.angle;
+                turn = 0;
+              }
+              targetSpeed = 2;
+              tailAmplitude = 0.012;
+
+              if (minDist < 50) {
+                nearestFood.eaten = true;
+                emitRipple(nearestFood.x, nearestFood.y, 1.2);
+                playWaterSound('nibble', 0.5);
+              }
+            } else {
+              const width = window.innerWidth;
+              const height = window.innerHeight;
+              if (!this.roam ||
+                Math.hypot(this.roam.x - this.x, this.roam.y - this.y) < this.length * 0.4) {
+                let tries = 0;
+                let x;
+                let y;
+                do {
+                  x = width * (0.15 + Math.random() * 0.7);
+                  y = height * (0.15 + Math.random() * 0.7);
+                } while (
+                  Math.hypot(x - this.x, y - this.y) < this.length * 1.5 &&
+                  ++tries < 8
+                );
+                this.roam = { x, y };
+              }
+              wantedAngle = Math.atan2(this.roam.y - this.y, this.roam.x - this.x);
+              turn = 0.02;
+              targetSpeed = 1.8;
+              tailAmplitude = 0.02;
+            }
+
+            if (this.wakeTimer <= 0) {
+              this.wakeTimer = 0.5;
+              emitRipple(this.x, this.y, 0.9);
+            }
+            if (this.stayTimer <= 0) this.startDive();
+          } else if (this.phase === 'DIVE') {
+            this.diveT += dt;
+            const progress = Math.min(1, this.diveT / WHITE_KOI_DIVE_TIME);
+            this.depth = progress * progress * (3 - 2 * progress);
+            wantedAngle = this.diveAngle;
+            turn = 0.035;
+            targetSpeed = 3.2;
+            tailAmplitude = 0.18;
+
+            if (this.wakeTimer <= 0 && this.depth < 0.7) {
+              this.wakeTimer = 0.3;
+              emitRipple(this.x, this.y, 0.9 * (1 - this.depth));
+            }
+            if (progress >= 1) this.finished = true;
+          }
+
+          let angleDiff = wantedAngle - this.angle;
+          while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+          while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+          this.angle += angleDiff * Math.min(1, turn * frameScale);
+          this.speed += (targetSpeed - this.speed) * Math.min(1, 0.07 * frameScale);
+
+          this.x += (Math.cos(this.angle) * this.speed + config.flowSpeed * 0.2) * frameScale;
+          this.y += (Math.sin(this.angle) * this.speed + config.flowSpeed * 0.08) * frameScale;
+
+          pushFishOutOfRock(this);
+          this.x = Math.max(-60, Math.min(window.innerWidth + 60, this.x));
+          this.y = Math.max(-60, Math.min(window.innerHeight + 60, this.y));
+
+          this.spine[0].x = this.x;
+          this.spine[0].y = this.y;
+          const swimFrequency = this.phase === 'EAT'
+            ? (this.speed > 0.5 ? 0.008 : 0.003)
+            : this.swimFreq;
+          this.swimPhase += swimFrequency * (this.speed * 1.2) * frameScale;
+
+          for (let i = 1; i < this.numSegments; i++) {
+            const previous = this.spine[i - 1];
+            const current = this.spine[i];
+            let segmentAngle = Math.atan2(current.y - previous.y, current.x - previous.x);
+            segmentAngle += Math.sin(this.swimPhase - i * 0.45) *
+              tailAmplitude * (i / this.numSegments);
+            current.x = previous.x + Math.cos(segmentAngle) * this.segLength;
+            current.y = previous.y + Math.sin(segmentAngle) * this.segLength;
+          }
+        }
+
+        drawVeils(ctx) {
+          const length = this.length;
+          const pointAt = (point, angle, distance) => ({
+            x: point.x + Math.cos(angle) * distance,
+            y: point.y + Math.sin(angle) * distance
+          });
+          const flowAmount = this.phase === 'EAT' ? 0.01 : 0.3;
+          const flow = Math.sin(this.swimPhase * 1.1) * flowAmount;
+
+          const tailBase = this.spine[this.numSegments - 1];
+          const tailPrevious = this.spine[this.numSegments - 2];
+          const tailAngle = Math.atan2(
+            tailBase.y - tailPrevious.y,
+            tailBase.x - tailPrevious.x
+          );
+          const tip1 = pointAt(tailBase, tailAngle + 0.5 + flow * 0.5, length * 0.95);
+          const tip2 = pointAt(tailBase, tailAngle - 0.5 + flow * 0.5, length * 0.9);
+          const notch = pointAt(tailBase, tailAngle + flow, length * 0.6);
+          const far = pointAt(tailBase, tailAngle + flow, length * 0.95);
+          const tailGradient = ctx.createLinearGradient(tailBase.x, tailBase.y, far.x, far.y);
+          tailGradient.addColorStop(0, 'rgba(255, 255, 255, 0.75)');
+          tailGradient.addColorStop(1, 'rgba(230, 246, 255, 0)');
+
+          ctx.fillStyle = tailGradient;
+          ctx.beginPath();
+          ctx.moveTo(tailBase.x, tailBase.y);
+          ctx.quadraticCurveTo(
+            pointAt(tailBase, tailAngle + 1.0, length * 0.55).x,
+            pointAt(tailBase, tailAngle + 1.0, length * 0.55).y,
+            tip1.x,
+            tip1.y
+          );
+          ctx.quadraticCurveTo(
+            pointAt(tailBase, tailAngle + 0.15 + flow, length * 0.85).x,
+            pointAt(tailBase, tailAngle + 0.15 + flow, length * 0.85).y,
+            notch.x,
+            notch.y
+          );
+          ctx.quadraticCurveTo(
+            pointAt(tailBase, tailAngle - 0.15 + flow, length * 0.85).x,
+            pointAt(tailBase, tailAngle - 0.15 + flow, length * 0.85).y,
+            tip2.x,
+            tip2.y
+          );
+          ctx.quadraticCurveTo(
+            pointAt(tailBase, tailAngle - 1.0, length * 0.55).x,
+            pointAt(tailBase, tailAngle - 1.0, length * 0.55).y,
+            tailBase.x,
+            tailBase.y
+          );
+          ctx.fill();
+
+          const finAngle = Math.atan2(
+            this.spine[3].y - this.spine[1].y,
+            this.spine[3].x - this.spine[1].x
+          );
+
+          // A translucent dorsal veil gives the giant fish a regal, ceremonial silhouette.
+          const dorsalBase = this.spine[3];
+          const dorsalWaveAmount = this.phase === 'EAT' ? 0.0005 : 0.025;
+          const dorsalWave = Math.sin(this.swimPhase * 0.8 + this.detailPhase) * length * dorsalWaveAmount;
+          const dorsalLeft = pointAt(dorsalBase, finAngle - Math.PI / 2, length * 0.52);
+          const dorsalRight = pointAt(dorsalBase, finAngle + Math.PI / 2, length * 0.52);
+          const dorsalTip = pointAt(dorsalBase, finAngle - Math.PI / 2, length * 0.72);
+          dorsalTip.x += dorsalWave;
+          const dorsalGradient = ctx.createLinearGradient(
+            dorsalBase.x,
+            dorsalBase.y,
+            dorsalTip.x,
+            dorsalTip.y
+          );
+          dorsalGradient.addColorStop(0, 'rgba(255, 255, 255, 0.58)');
+          dorsalGradient.addColorStop(0.7, 'rgba(236, 247, 252, 0.24)');
+          dorsalGradient.addColorStop(1, 'rgba(230, 246, 255, 0)');
+          ctx.fillStyle = dorsalGradient;
+          ctx.beginPath();
+          ctx.moveTo(dorsalLeft.x, dorsalLeft.y);
+          ctx.quadraticCurveTo(
+            dorsalTip.x,
+            dorsalTip.y,
+            dorsalRight.x,
+            dorsalRight.y
+          );
+          ctx.quadraticCurveTo(
+            dorsalBase.x + (dorsalRight.x - dorsalBase.x) * 0.45,
+            dorsalBase.y + (dorsalRight.y - dorsalBase.y) * 0.45,
+            dorsalLeft.x,
+            dorsalLeft.y
+          );
+          ctx.fill();
+
+          [-1, 1].forEach(side => {
+            const root = pointAt(
+              this.spine[2],
+              finAngle + side * Math.PI / 2,
+              this.bodyWidths[2] * 0.7
+            );
+            const finPulse = this.phase === 'EAT' ? 0.008 : 0.12;
+            const sweep = side * (0.75 + Math.sin(this.swimPhase * 1.3 + side) * finPulse);
+            const tip = pointAt(root, finAngle + sweep, length * 0.5);
+            const outer = pointAt(root, finAngle + sweep + side * 0.6, length * 0.32);
+            const inner = pointAt(root, finAngle + sweep - side * 0.6, length * 0.28);
+            const gradient = ctx.createLinearGradient(root.x, root.y, tip.x, tip.y);
+            gradient.addColorStop(0, 'rgba(255, 255, 255, 0.6)');
+            gradient.addColorStop(1, 'rgba(230, 246, 255, 0)');
+
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.moveTo(root.x, root.y);
+            ctx.quadraticCurveTo(outer.x, outer.y, tip.x, tip.y);
+            ctx.quadraticCurveTo(inner.x, inner.y, root.x, root.y);
+            ctx.fill();
+          });
+        }
+
+        drawMajestic(ctx) {
+          const visibility = 1 - this.depth;
+          const alpha = Math.min(1, visibility * 1.7);
+          if (alpha < 0.01) return;
+          const scale = 0.72 + 0.28 * visibility;
+          const cx = this.spine[4].x;
+          const cy = this.spine[4].y;
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(cx, cy);
+          ctx.scale(scale, scale);
+          ctx.translate(-cx, -cy);
+          ctx.shadowColor = `rgba(222, 247, 255, ${(0.72 * visibility).toFixed(3)})`;
+          ctx.shadowBlur = 34 * visibility;
+
+          // A broad, soft halo is visible in the wake and makes the rise feel ceremonial.
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          const halo = ctx.createRadialGradient(cx, cy, this.length * 0.25, cx, cy, this.length * 1.15);
+          halo.addColorStop(0, `rgba(255, 255, 255, ${(0.24 * visibility).toFixed(3)})`);
+          halo.addColorStop(0.55, `rgba(225, 247, 255, ${(0.10 * visibility).toFixed(3)})`);
+          halo.addColorStop(1, 'rgba(225, 247, 255, 0)');
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(cx, cy, this.length * 1.15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          this.drawVeils(ctx);
+          this.draw(ctx);
+          ctx.shadowColor = 'transparent';
+          ctx.shadowBlur = 0;
+
+          // Pearl glints and fine scale flashes catch the light as it turns.
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          ctx.fillStyle = `rgba(255, 255, 255, ${(0.48 * visibility).toFixed(3)})`;
+          [1, 3, 5, 7].forEach(index => {
+            const spinePoint = this.spine[index];
+            ctx.beginPath();
+            ctx.ellipse(
+              spinePoint.x - this.bodyWidths[index] * 0.08,
+              spinePoint.y - this.bodyWidths[index] * 0.12,
+              this.bodyWidths[index] * 0.44,
+              this.bodyWidths[index] * 0.11,
+              this.angle,
+              0,
+              Math.PI * 2
+            );
+            ctx.fill();
+          });
+
+          ctx.strokeStyle = `rgba(215, 238, 248, ${(0.34 * visibility).toFixed(3)})`;
+          ctx.lineWidth = Math.max(0.8, this.length * 0.008);
+          for (let index = 1; index < this.numSegments - 1; index += 2) {
+            const spinePoint = this.spine[index];
+            const nextPoint = this.spine[Math.min(index + 1, this.numSegments - 1)];
+            const normalAngle = Math.atan2(
+              nextPoint.y - spinePoint.y,
+              nextPoint.x - spinePoint.x
+            ) + Math.PI / 2;
+            const shimmer = Math.sin(this.swimPhase * 0.9 + index) * 0.12;
+            ctx.beginPath();
+            ctx.arc(
+              spinePoint.x + Math.cos(normalAngle) * this.bodyWidths[index] * shimmer,
+              spinePoint.y + Math.sin(normalAngle) * this.bodyWidths[index] * shimmer,
+              this.bodyWidths[index] * 0.48,
+              normalAngle - 1.1,
+              normalAngle + 1.1
+            );
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          // Gentle whisk-like reflections along the fins emphasize their elegant motion.
+          ctx.save();
+          ctx.globalAlpha = alpha * 0.42;
+          ctx.strokeStyle = 'rgba(245, 252, 255, 0.78)';
+          ctx.lineWidth = Math.max(1, this.length * 0.012);
+          [-1, 1].forEach(side => {
+            const finBase = this.spine[2];
+            const finAngle = this.angle + side * Math.PI / 2;
+            ctx.beginPath();
+            ctx.moveTo(finBase.x, finBase.y);
+            ctx.quadraticCurveTo(
+              finBase.x + Math.cos(finAngle + side * 0.22) * this.length * 0.28,
+              finBase.y + Math.sin(finAngle + side * 0.22) * this.length * 0.28,
+              finBase.x + Math.cos(finAngle) * this.length * 0.48,
+              finBase.y + Math.sin(finAngle) * this.length * 0.48
+            );
+            ctx.stroke();
+          });
+          ctx.restore();
+
+          ctx.restore();
+        }
+      }
+
+      function updateWhiteKoi(dt) {
+        whiteKoiCooldown = Math.max(0, whiteKoiCooldown - dt);
+        if (!whiteKoi) return;
+        whiteKoi.update(dt);
+        if (whiteKoi.finished) {
+          whiteKoi = null;
+          whiteKoiCooldown = WHITE_KOI_COOLDOWN;
         }
       }
 
@@ -2669,7 +3241,7 @@ export function createPondSimulation(THREE, input) {
           uwCtx.fill();
         });
 
-
+        if (whiteKoi) whiteKoi.drawMajestic(uwCtx);
 
         uwCtx.restore();
 
@@ -2878,6 +3450,7 @@ export function createPondSimulation(THREE, input) {
           updateLilyPads(dt);
           updateRocks(dt);
           updateKoiJumps(dt);
+          updateWhiteKoi(dt);
           renderUnderwaterScene(dt, visitorInputs);
           renderForegroundScene(dt, visitorInputs);
           renderRockReflection();
