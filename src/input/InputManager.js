@@ -15,12 +15,21 @@ export class InputManager {
     this.cameraEnabled = false;
     this.sensor = new Ld2450SensorInput(sensorStatusElement);
     this.sensorEnabled = false;
+    this.sensorMirrored = true;
+    this.sensorPositionsMirrored = true;
     this.previousPosition = null;
     this.previousProvider = null;
     this.cameraPositions = new Map();
     this.cameraMovementAnchors = new Map();
     this.sensorPositions = new Map();
     this.lastCameraVisitorCount = null;
+  }
+
+  setSensorMirrored(enabled) {
+    if (typeof enabled !== "boolean") {
+      throw new TypeError("Sensor mirroring must be enabled or disabled.");
+    }
+    this.sensorMirrored = enabled;
   }
 
   async startCamera() {
@@ -82,13 +91,17 @@ export class InputManager {
     ) {
       const providerChanged = this.previousProvider !== "sensor";
       visitors = sensorState.tracks.map(track => {
-        const normX = Math.max(0, Math.min(1, track.nx));
+        const roomNormX = Math.max(0, Math.min(1, track.nx));
+        const normX = this.sensorMirrored ? 1 - roomNormX : roomNormX;
         const normY = 1 - Math.max(0, Math.min(1, track.ny));
         const x = rect.left + normX * rect.width;
         const y = rect.top + normY * rect.height;
         const id = `roomsense:ld2450:${track.slot}`;
         const previous = this.sensorPositions.get(id);
-        const speed = previous ? Math.hypot(x - previous.x, y - previous.y) : 0;
+        const previousX = previous && this.sensorPositionsMirrored !== this.sensorMirrored
+          ? 2 * rect.left + rect.width - previous.x
+          : previous?.x;
+        const speed = previous ? Math.hypot(x - previousX, y - previous.y) : 0;
         const moved = providerChanged || !previous || speed > 0.5;
 
         this.sensorPositions.set(id, { x, y });
@@ -103,6 +116,7 @@ export class InputManager {
           source: "ld2450"
         };
       });
+      this.sensorPositionsMirrored = this.sensorMirrored;
 
       const activeIds = new Set(visitors.map(visitor => visitor.id));
       for (const id of this.sensorPositions.keys()) {

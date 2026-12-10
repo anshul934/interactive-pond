@@ -14,7 +14,7 @@ The project is a browser-based experience built with JavaScript, Three.js, WebGL
 - Koi with multi-segment swimming, wandering, visitor interactions, and food-seeking behavior.
 - Floating lily pads that respond to visitors and other pond activity.
 - A frog NPC that swims between lily pads and reacts to changes in the pond.
-- Daylight, twilight, night, and moss atmosphere themes, plus controls for water flow, reflections, koi population, ripple strength, and lily pads.
+- Daylight, twilight, night, and moss atmosphere themes, plus controls for water flow, reflections, koi population, ripple strength, and lily pads. Automatic dusk recurs every 4–7 minutes; manual Twilight also activates its environmental effects.
 - Multiple input options: pointer/touch, camera hand tracking, and optional LD2450 radar through RoomSense.
 
 ## Getting Started
@@ -44,12 +44,15 @@ node .\serve.mjs
 
 Camera tracking loads MediaPipe resources when camera mode is enabled, so camera mode may need internet access. Pointer and touch interaction do not require camera setup. Three.js is included locally in `vendor/three`.
 
+The pond requires WebGL. If Chrome reports that WebGL is unavailable, check `chrome://settings/system` for **Use graphics acceleration when available**, relaunch Chrome, and review `chrome://gpu`. If WebGL remains disabled, the browser may be blocked by policy or a graphics-driver issue.
+
 ## Interacting with the Pond
 
 - **Pointer or touch:** Move over the pond to interact. Click or tap to perform the selected action.
 - **Camera:** Enable Camera and allow access. Move a tracked hand to interact; pinch to activate the selected action. Multiple hands can be tracked.
 - **Sensor:** Enable Sensor to receive live visitor tracks from a local RoomSense service.
-- **Controls:** Open the controls panel to change the atmosphere, water behavior, koi count, ripple force, lily pads, and interaction mode.
+- **Controls tab:** The control center opens in a separate browser tab by default. Allow pop-ups for the pond page; if your browser blocks it, the pond tab stays pond-only and you can press `C` to open controls. Press `C` again if you close the controls tab.
+- **Controls:** Use the control center to manage camera and sensor inputs, previews, interaction modes, atmosphere, water, koi, lily pads, and mirroring. **Mirror sensor movement** flips RoomSense visitor positions left-to-right in the pond; it is enabled by default.
 
 ## Architecture
 

@@ -1097,7 +1097,7 @@ export function createPondSimulation(THREE, input) {
         const ringWidthSq = 0.025 * 0.025; // same ring width as the water shader
         const flow = 0.35 + config.flowSpeed * 0.65;
         // Lilies close up at night and half-close at twilight
-        const flowerTarget = config.theme === 'night' ? 0.05 : config.theme === 'twilight' ? 0.6 : 1 - 0.4 * duskLevel;
+        const flowerTarget = config.theme === 'night' ? 0.05 : 1 - 0.4 * getAtmosphereDuskLevel();
 
         resolveLilyPadCollisions(nowSec);
         resolveLilyRockCollisions(nowSec);
@@ -1931,7 +1931,7 @@ export function createPondSimulation(THREE, input) {
         ctx.fillRect(-R * 1.2, -R * 1.2, R * 2.4, R * 2.4);
 
         // darker at night
-        const dim = (ROCK_DIM[config.theme] ?? 0) + 0.2 * duskLevel;
+        const dim = (ROCK_DIM[config.theme] ?? 0) + 0.2 * getAtmosphereDuskLevel();
         if (dim > 0) {
           ctx.fillStyle = `rgba(4, 12, 26, ${dim})`;
           ctx.fillRect(-R * 1.2, -R * 1.2, R * 2.4, R * 2.4);
@@ -2183,7 +2183,7 @@ export function createPondSimulation(THREE, input) {
           }
 
           // Flow drift & position advance (koi slow a little at dusk)
-          const pace = 1 - DUSK_FISH_SLOWDOWN * duskLevel;
+          const pace = 1 - DUSK_FISH_SLOWDOWN * getAtmosphereDuskLevel();
           this.x += (Math.cos(this.angle) * this.speed * pace + config.flowSpeed * 0.2) * frameScale;
           this.y += (Math.sin(this.angle) * this.speed * pace + config.flowSpeed * 0.08) * frameScale;
 
@@ -3264,13 +3264,15 @@ export function createPondSimulation(THREE, input) {
       const DUSK_FADE_IN = 14;
       const DUSK_HOLD = 45;
       const DUSK_FADE_OUT = 14;
+      const DUSK_COOLDOWN_MIN = 420;
+      const DUSK_COOLDOWN_MAX = 600;
       const DUSK_FISH_SLOWDOWN = 0.18;     // koi lose up to 18% speed at full dusk
       const FIREFLY_MAX = 14;
       const FIREFLY_AVOID_RADIUS = 170;    // px
 
       let duskPhase = 'IDLE';              // IDLE, FADE_IN, HOLD, FADE_OUT
       let duskTimer = 0;
-      let duskCooldown = 40 + Math.random() * 50;
+      let duskCooldown = randomDuskCooldown();
       let duskLevel = 0;                   // 0 = normal, 1 = full sunset/twilight
       let activeVisitors = [];
 
@@ -3281,6 +3283,14 @@ export function createPondSimulation(THREE, input) {
 
       const duskSmooth = v => v * v * (3 - 2 * v);
       const clamp01 = v => Math.max(0, Math.min(1, v));
+
+      function randomDuskCooldown() {
+        return DUSK_COOLDOWN_MIN + Math.random() * (DUSK_COOLDOWN_MAX - DUSK_COOLDOWN_MIN);
+      }
+
+      function getAtmosphereDuskLevel() {
+        return config.theme === 'twilight' ? 1 : duskLevel;
+      }
 
       function startDusk() {
         if (duskPhase !== 'IDLE') return false;
@@ -3294,7 +3304,7 @@ export function createPondSimulation(THREE, input) {
         if (duskPhase === 'IDLE') {
           duskCooldown -= dt;
           if (duskCooldown <= 0) {
-            if (!startDusk()) duskCooldown = 30;   // wrong theme: try again later
+            if (!startDusk()) duskCooldown = randomDuskCooldown();
           }
         } else {
           duskTimer += dt;
@@ -3309,7 +3319,7 @@ export function createPondSimulation(THREE, input) {
             if (duskTimer >= DUSK_FADE_OUT) {
               duskPhase = 'IDLE';
               duskLevel = 0;
-              duskCooldown = 90 + Math.random() * 120;
+              duskCooldown = randomDuskCooldown();
             }
           }
         }
@@ -3328,10 +3338,11 @@ export function createPondSimulation(THREE, input) {
       }
 
       function drawDuskWash(ctx, w, h) {
-        if (duskLevel < 0.01) return;
+        const level = getAtmosphereDuskLevel();
+        if (level < 0.01) return;
         const g = ctx.createLinearGradient(0, h, 0, 0);
-        g.addColorStop(0, `rgba(255, 110, 60, ${(0.10 * duskLevel).toFixed(3)})`);
-        g.addColorStop(1, `rgba(70, 30, 110, ${(0.10 * duskLevel).toFixed(3)})`);
+        g.addColorStop(0, `rgba(255, 110, 60, ${(0.10 * level).toFixed(3)})`);
+        g.addColorStop(1, `rgba(70, 30, 110, ${(0.10 * level).toFixed(3)})`);
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, w, h);
       }
@@ -3444,7 +3455,8 @@ export function createPondSimulation(THREE, input) {
         });
 
         // how many should be alive right now (ramps up with dusk)
-        const target = Math.round(FIREFLY_MAX * duskSmooth(clamp01((duskLevel - 0.3) / 0.6)));
+        const level = getAtmosphereDuskLevel();
+        const target = Math.round(FIREFLY_MAX * duskSmooth(clamp01((level - 0.3) / 0.6)));
         let live = fireflies.filter(f => f.on).length;
         for (const f of fireflies) {
           if (live < target && !f.on && f.alpha < 0.05) { f.spawn(); live++; }
@@ -3997,11 +4009,17 @@ export function createPondSimulation(THREE, input) {
       // --------------------------------------------------------------------
       // 10. UI & EVENT CONTROLS
       // --------------------------------------------------------------------
-      function setupUI() {
+      let uiController = null;
+      function setupUI(uiDocument = document) {
+        uiController?.abort();
+        uiController = new uiDocument.defaultView.AbortController();
+        const { signal } = uiController;
+
         // Theme switching
-        document.querySelectorAll('#themeButtons button').forEach(btn => {
+        const themeButtons = [...uiDocument.querySelectorAll('#themeButtons button')];
+        themeButtons.forEach(btn => {
           btn.addEventListener('click', (e) => {
-            document.querySelectorAll('#themeButtons button').forEach(b => b.classList.remove('active'));
+            themeButtons.forEach(b => b.classList.remove('active'));
             const b = e.currentTarget;
             b.classList.add('active');
             config.theme = b.dataset.theme;
@@ -4011,53 +4029,57 @@ export function createPondSimulation(THREE, input) {
             waterUniforms.uWaterDeep.value = t.waterDeep;
             waterUniforms.uSkyColor.value = t.skyColor;
             recolorPebbles();
-          });
+          }, { signal });
         });
 
         // Mode toggles
         const modeButtons = [
-          { id: 'btnModeRipple', mode: 'ripple' },
-          { id: 'btnModeFood', mode: 'food' }
+          { element: uiDocument.getElementById('btnModeRipple'), mode: 'ripple' },
+          { element: uiDocument.getElementById('btnModeFood'), mode: 'food' }
         ];
         modeButtons.forEach(item => {
-          document.getElementById(item.id).addEventListener('click', () => {
-            modeButtons.forEach(b => document.getElementById(b.id).classList.remove('active'));
-            document.getElementById(item.id).classList.add('active');
+          item.element.addEventListener('click', () => {
+            modeButtons.forEach(button => button.element.classList.remove('active'));
+            item.element.classList.add('active');
             config.interactionMode = item.mode;
-          });
+          }, { signal });
         });
 
 
         // Sliders
-        const flowSlider = document.getElementById('flowSpeedSlider');
+        const flowSlider = uiDocument.getElementById('flowSpeedSlider');
+        const flowSpeedValue = uiDocument.getElementById('flowSpeedVal');
         flowSlider.addEventListener('input', (e) => {
           config.flowSpeed = parseFloat(e.target.value);
           waterUniforms.uFlowSpeed.value = config.flowSpeed;
-          document.getElementById('flowSpeedVal').textContent = config.flowSpeed.toFixed(2) + 'x';
-        });
+          flowSpeedValue.textContent = config.flowSpeed.toFixed(2) + 'x';
+        }, { signal });
 
-        const reflectSlider = document.getElementById('reflectionSlider');
+        const reflectSlider = uiDocument.getElementById('reflectionSlider');
+        const reflectionValue = uiDocument.getElementById('reflectionVal');
         reflectSlider.addEventListener('input', (e) => {
           config.reflectionIntensity = parseFloat(e.target.value);
           waterUniforms.uReflectionIntensity.value = config.reflectionIntensity;
-          document.getElementById('reflectionVal').textContent = config.reflectionIntensity.toFixed(1) + 'x';
-        });
+          reflectionValue.textContent = config.reflectionIntensity.toFixed(1) + 'x';
+        }, { signal });
 
-        const fishSlider = document.getElementById('fishCountSlider');
+        const fishSlider = uiDocument.getElementById('fishCountSlider');
+        const fishCountValue = uiDocument.getElementById('fishCountVal');
         fishSlider.addEventListener('input', (e) => {
           config.fishCount = parseInt(e.target.value);
-          document.getElementById('fishCountVal').textContent = config.fishCount;
+          fishCountValue.textContent = config.fishCount;
           syncFishCount();
-        });
+        }, { signal });
 
-        const forceSlider = document.getElementById('rippleForceSlider');
+        const forceSlider = uiDocument.getElementById('rippleForceSlider');
+        const rippleForceValue = uiDocument.getElementById('rippleForceVal');
         forceSlider.addEventListener('input', (e) => {
           config.rippleForceMultiplier = parseFloat(e.target.value);
-          document.getElementById('rippleForceVal').textContent = config.rippleForceMultiplier.toFixed(1) + 'x';
-        });
+          rippleForceValue.textContent = config.rippleForceMultiplier.toFixed(1) + 'x';
+        }, { signal });
 
         // Checkboxes
-        document.getElementById('chkLilies').addEventListener('change', (e) => {
+        uiDocument.getElementById('chkLilies').addEventListener('change', (e) => {
           const enabled = e.target.checked;
 
           if (!enabled) {
@@ -4065,16 +4087,16 @@ export function createPondSimulation(THREE, input) {
           }
 
           config.enableLilies = enabled;
-        });
+        }, { signal });
 
         // Settings Drawer
-        const drawer = document.getElementById('settingsDrawer');
-        document.getElementById('menuToggleBtn').addEventListener('click', () => drawer.classList.add('is-open'));
-        document.getElementById('closeSettingsBtn').addEventListener('click', () => drawer.classList.remove('is-open'));
+        const drawer = uiDocument.getElementById('settingsDrawer');
+        uiDocument.getElementById('menuToggleBtn').addEventListener('click', () => drawer.classList.add('is-open'), { signal });
+        uiDocument.getElementById('closeSettingsBtn').addEventListener('click', () => drawer.classList.remove('is-open'), { signal });
 
         // Sound Toggle
-        const soundBtn = document.getElementById('soundToggleBtn');
-        const soundIcon = document.getElementById('soundIcon');
+        const soundBtn = uiDocument.getElementById('soundToggleBtn');
+        const soundIcon = uiDocument.getElementById('soundIcon');
         soundBtn.addEventListener('click', () => {
           config.soundEnabled = !config.soundEnabled;
           if (config.soundEnabled) {
@@ -4085,11 +4107,11 @@ export function createPondSimulation(THREE, input) {
             soundBtn.classList.remove('active');
             soundIcon.className = 'fa-solid fa-volume-xmark text-sm';
           }
-        });
+        }, { signal });
 
-        document.addEventListener('keydown', (e) => {
+        uiDocument.addEventListener('keydown', (e) => {
           if (e.key === 't' || e.key === 'T') startDusk();   // manual sunset trigger for testing
-        });
+        }, { signal });
 
         // Window Resizing
         window.addEventListener('resize', () => {
@@ -4118,7 +4140,7 @@ export function createPondSimulation(THREE, input) {
           decorationViewportWidth = w;
           decorationViewportHeight = h;
           decorationDpr = newDpr;
-        });
+        }, { signal });
       }
 
       // Initialize Everything
@@ -4126,11 +4148,11 @@ export function createPondSimulation(THREE, input) {
       initRocks();      // must run before initLilyPads so pads avoid the stones
       initLilyPads();
       syncFishCount();
-      setupUI();
 
       window.addEventListener('keydown', e => {
         if (e.key === 'l' || e.key === 'L') summonLeapingWhiteKoi();
       });
       // Kick off WebGL Render Loop
       animate();
+      return setupUI;
 }

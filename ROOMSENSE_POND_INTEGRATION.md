@@ -170,6 +170,11 @@ pondX = canvasLeft + (track.x / room.width)  * canvasWidth
 pondY = canvasTop  + (1 - track.y / room.depth) * canvasHeight
 ```
 
+The pond settings drawer has a **Mirror sensor movement** toggle, enabled by
+default. When enabled, only the horizontal RoomSense input is reversed before
+it is mapped to the pond; the radar preview continues to show the sensor's
+unmodified room coordinates.
+
 The values are clamped to the pond, because radar noise or a mounting/config
 error may place a point slightly outside the room.
 

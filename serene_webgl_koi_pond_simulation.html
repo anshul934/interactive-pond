@@ -50,6 +50,47 @@
       height: 100%;
       pointer-events: none;
     }
+    .graphics-error {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(3, 10, 15, 0.96);
+      color: #e2e8f0;
+    }
+    .graphics-error[hidden] {
+      display: none;
+    }
+    .graphics-error__content {
+      width: min(100%, 560px);
+      padding: 28px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 16px;
+      background: rgba(10, 25, 35, 0.98);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+      line-height: 1.6;
+    }
+    .graphics-error h1 {
+      margin-bottom: 12px;
+      color: #fff;
+      font-size: 1.35rem;
+      font-weight: 600;
+    }
+    .graphics-error p,
+    .graphics-error li {
+      margin-top: 10px;
+    }
+    .graphics-error code {
+      color: #a5f3fc;
+      overflow-wrap: anywhere;
+    }
+    .graphics-error ul {
+      margin: 12px 0 0 20px;
+      list-style: disc;
+    }
     .camera-preview {
       position: fixed;
       right: 1rem;
@@ -125,6 +166,13 @@
     }
     .radar-preview[hidden] {
       display: none;
+    }
+    body.controls-in-separate-tab #appControlsHeader,
+    body.controls-in-separate-tab #modeToolbar,
+    body.controls-in-separate-tab #settingsDrawer,
+    body.controls-in-separate-tab .radar-preview,
+    body.controls-in-separate-tab #cameraPreview {
+      display: none !important;
     }
     .font-cinzel {
       font-family: 'Cinzel', serif;
@@ -284,13 +332,226 @@
       background: rgba(255, 255, 255, 0.25);
       border-radius: 3px;
     }
+    body.controls-tab {
+      min-height: 100vh;
+      height: auto;
+      overflow: visible;
+      padding: 0;
+      background:
+        radial-gradient(ellipse at 18% 0%, rgba(14, 116, 144, 0.2), transparent 42%),
+        radial-gradient(ellipse at 100% 100%, rgba(8, 47, 73, 0.3), transparent 48%),
+        #030a0f;
+    }
+    html.controls-tab-root {
+      height: 100%;
+      overflow-x: hidden;
+      overflow-y: auto;
+    }
+    .controls-tab-shell {
+      display: grid;
+      width: min(100%, 1240px);
+      gap: 18px;
+      margin: 0 auto;
+      padding: clamp(18px, 3vw, 36px);
+    }
+    .controls-tab-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 0 2px 6px;
+    }
+    .controls-tab-heading h1 {
+      margin: 4px 0;
+      color: #f0fdff;
+      font-size: clamp(1.45rem, 3vw, 2rem);
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .controls-tab-heading p {
+      color: rgba(203, 213, 225, 0.68);
+      font-size: 13px;
+    }
+    .controls-tab-eyebrow,
+    .controls-tab-section-label {
+      color: #67e8f9;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+    .controls-tab-card {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid rgba(186, 230, 253, 0.13);
+      border-radius: 16px;
+      background: linear-gradient(145deg, rgba(10, 25, 35, 0.88), rgba(7, 18, 27, 0.82));
+      box-shadow: 0 16px 38px rgba(0, 0, 0, 0.25);
+    }
+    .controls-tab-card-heading {
+      margin-bottom: 14px;
+    }
+    .controls-tab-card-heading h2 {
+      margin: 4px 0;
+      color: #f0fdff;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .controls-tab-card-heading p {
+      color: rgba(203, 213, 225, 0.62);
+      font-size: 12px;
+    }
+    .controls-tab-preview-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .controls-tab-lower-grid {
+      display: grid;
+      grid-template-columns: minmax(220px, 0.7fr) minmax(0, 1.6fr);
+      align-items: start;
+      gap: 18px;
+    }
+    body.controls-tab #appControlsHeader {
+      position: static;
+      width: auto;
+      padding: 0;
+      pointer-events: auto;
+    }
+    body.controls-tab .app-quick-actions {
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    body.controls-tab .app-quick-actions button {
+      min-height: 42px;
+      padding: 0 14px;
+    }
+    body.controls-tab #menuToggleBtn {
+      display: none;
+    }
+    body.controls-tab #modeToolbar {
+      position: static;
+      top: auto;
+      right: auto;
+      width: fit-content;
+      max-width: 100%;
+      flex-direction: row;
+      justify-content: flex-start;
+      gap: 10px;
+      padding: 0;
+      background: transparent;
+      border: 0;
+      box-shadow: none;
+      transform: none;
+    }
+    body.controls-tab #modeToolbar button {
+      min-width: 100px;
+      min-height: 72px;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px 16px;
+      border-radius: 12px;
+    }
+    body.controls-tab .radar-preview {
+      position: static;
+      display: block;
+      width: 100%;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+    body.controls-tab .radar-preview[hidden] {
+      display: block;
+    }
+    body.controls-tab .radar-preview canvas {
+      max-height: 260px;
+      background: rgba(8, 24, 34, 0.94);
+    }
+    body.controls-tab #cameraPreview {
+      position: relative;
+      inset: auto;
+      z-index: auto;
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-color: rgba(186, 230, 253, 0.16);
+      background: rgba(3, 10, 15, 0.92);
+      box-shadow: none;
+    }
+    body.controls-tab #cameraPreview:not(.is-active)::after {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      color: rgba(203, 213, 225, 0.55);
+      content: "Camera is off";
+      font-size: 13px;
+    }
+    body.controls-tab .camera-preview-label {
+      top: 8px;
+      bottom: auto;
+    }
+    body.controls-tab #settingsDrawer {
+      position: static;
+      top: auto;
+      right: auto;
+      z-index: auto;
+      display: block;
+      width: 100%;
+      max-width: none;
+      height: auto;
+      gap: 0;
+      overflow: visible;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      box-shadow: none;
+      transform: none;
+      transition: none;
+    }
+    body.controls-tab #settingsDrawer > .flex-1 {
+      flex: none;
+      min-height: 0;
+      overflow: visible;
+    }
+    body.controls-tab #settingsDrawer > div:first-child,
+    body.controls-tab #settingsDrawer > .text-center {
+      display: none;
+    }
+    @media (max-width: 760px) {
+      .controls-tab-preview-grid,
+      .controls-tab-lower-grid {
+        grid-template-columns: 1fr;
+      }
+      .controls-tab-card {
+        padding: 14px;
+      }
+      body.controls-tab .app-quick-actions button {
+        flex: 1 1 130px;
+      }
+    }
   </style>
 </head>
-<body class="relative w-full h-full text-white">
+<body class="relative w-full h-full text-white controls-in-separate-tab">
 
   <!-- Main WebGL Screen Canvas -->
   <canvas id="webglCanvas"></canvas>
   <canvas id="pondForegroundCanvas" aria-hidden="true"></canvas>
+  <section id="graphicsError" class="graphics-error" role="alert" aria-labelledby="graphicsErrorTitle" aria-describedby="graphicsErrorMessage" hidden>
+    <div class="graphics-error__content">
+      <h1 id="graphicsErrorTitle">The pond could not start</h1>
+      <p id="graphicsErrorMessage">Chrome did not provide a WebGL graphics context, which the pond needs to render.</p>
+      <ul>
+        <li>In Chrome, check <code>chrome://settings/system</code> and enable “Use graphics acceleration when available,” then relaunch Chrome.</li>
+        <li>Open <code>chrome://gpu</code> and check whether WebGL is enabled. If it remains disabled, check for browser policy or graphics-driver issues.</li>
+      </ul>
+    </div>
+  </section>
   <div id="cameraPreview" class="camera-preview" aria-label="Camera preview">
     <video id="cameraVideo" aria-hidden="true" playsinline muted></video>
     <span class="camera-preview-label">Camera preview</span>
@@ -300,7 +561,6 @@
     <canvas id="radarPreviewCanvas" width="240" height="140" aria-label="Room map with radar tracks"></canvas>
     <div id="radarPreviewStatus" class="radar-preview-status">Sensor off</div>
   </aside>
-
   <!-- Top Header Overlay -->
   <header id="appControlsHeader" class="absolute top-0 left-0 right-0 p-4 md:p-6 flex justify-end items-center z-20 pointer-events-none">
     <!-- Right Quick Actions -->
@@ -409,9 +669,14 @@
       <!-- Feature Toggles -->
       <div class="space-y-3 pt-2 border-t border-white/10">
         <label class="flex items-center justify-between cursor-pointer">
+          <span class="text-xs font-medium text-slate-200">Mirror sensor movement</span>
+          <input type="checkbox" id="chkMirrorSensorMovement" checked class="w-4 h-4 rounded accent-cyan-400 cursor-pointer">
+        </label>
+        <label class="flex items-center justify-between cursor-pointer">
           <span class="text-xs font-medium text-slate-200">Drifting Water Lilies</span>
           <input type="checkbox" id="chkLilies" checked class="w-4 h-4 rounded accent-cyan-400 cursor-pointer">
         </label>
+        <p class="text-[11px] leading-4 text-slate-400">Flips left and right for RoomSense input in the pond. The radar preview remains unchanged.</p>
       </div>
     </div>
 
@@ -420,11 +685,6 @@
     </div>
   </aside>
 
-  <script>
-    const settingsDrawer = document.getElementById('settingsDrawer');
-    document.getElementById('menuToggleBtn').addEventListener('click', () => settingsDrawer.classList.add('is-open'));
-    document.getElementById('closeSettingsBtn').addEventListener('click', () => settingsDrawer.classList.remove('is-open'));
-  </script>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>
