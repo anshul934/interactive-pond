@@ -9,7 +9,7 @@ export function createPondSimulation(THREE, input) {
         flowSpeed: 0.5,
         reflectionIntensity: 1.0,
         fishCount: 14,
-        rippleForceMultiplier: 0.9,
+        rippleForceMultiplier: 2.0,
         enableLilies: true,
         interactionMode: 'ripple', // ripple or food
         soundEnabled: false
