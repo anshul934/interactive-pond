@@ -91,9 +91,12 @@ export class InputManager {
     ) {
       const providerChanged = this.previousProvider !== "sensor";
       visitors = sensorState.tracks.map(track => {
-        const roomNormX = Math.max(0, Math.min(1, track.nx));
-        const normX = this.sensorMirrored ? 1 - roomNormX : roomNormX;
-        const normY = 1 - Math.max(0, Math.min(1, track.ny));
+        const hasProjection = Number.isFinite(track.px) && Number.isFinite(track.py);
+        const sourceX = hasProjection ? track.px : track.nx;
+        const sourceY = hasProjection ? track.py : track.ny;
+        const sourceNormX = Math.max(0, Math.min(1, sourceX));
+        const normX = this.sensorMirrored ? 1 - sourceNormX : sourceNormX;
+        const normY = 1 - Math.max(0, Math.min(1, sourceY));
         const x = rect.left + normX * rect.width;
         const y = rect.top + normY * rect.height;
         const id = `roomsense:ld2450:${track.slot}`;

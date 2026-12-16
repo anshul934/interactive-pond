@@ -61,6 +61,7 @@ RoomSense takes radar inputs to track people in range. For the pond, the most im
 | `tracks[].slot` | Stable-ish person identifier | Reuse the same visitor identity |
 | `tracks[].x`, `tracks[].y` | Position in metres | Convert to pond pixels |
 | `tracks[].nx`, `tracks[].ny` | Normalised room position | Map directly to the pond |
+| `tracks[].px`, `tracks[].py` | Optional calibrated projector position | Prefer when projection calibration is enabled |
 | `tracks[].speed` | Movement speed | Motion / ripple / idle behaviour |
 | `count` | Number of visible people | Visitor count |
 | `occupied` | Room occupied by radar or Wi-Fi | Optional ambience or idle state |
@@ -123,7 +124,8 @@ LD2450 --UART2 256000--> ESP32 SoftAP --TCP 9001--> RoomSense
                                                v
 RoomSense parser, tracking and fusion
         │
-        │ state.tracks[].nx / ny over localhost WebSocket
+        │ state.tracks[].px / py when calibrated, otherwise nx / ny
+        │ over localhost WebSocket
         v
 Ld2450SensorInput.read()
         │
@@ -131,8 +133,8 @@ Ld2450SensorInput.read()
         v
 InputManager.update()
         │
-        │ nx -> pond horizontal position
-        │ 1 - ny -> pond vertical position
+        │ px -> pond horizontal position (fallback: nx)
+        │ 1 - py -> pond vertical position (fallback: 1 - ny)
         v
 PondSimulation.animate()
         │
@@ -163,12 +165,18 @@ x -> left to right across the room
 y -> front to back / depth
 ```
 
-The pond mapping is:
+Without projection calibration, the pond maps room-normalized coordinates as:
 
 ```text
 pondX = canvasLeft + (track.x / room.width)  * canvasWidth
 pondY = canvasTop  + (1 - track.y / room.depth) * canvasHeight
 ```
+
+When RoomSense projection calibration is enabled, the pond instead uses
+`tracks[].px` and `tracks[].py`, mapped across the full canvas. This lets the
+homography account for the projected floor outline; without those fields, the
+pond falls back to `nx`/`ny`. `px`/`py` are optional and are only included when
+`projection.enabled` is true in the RoomSense configuration.
 
 The pond settings drawer has a **Mirror sensor movement** toggle, enabled by
 default. When enabled, only the horizontal RoomSense input is reversed before
