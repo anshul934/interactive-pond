@@ -4,6 +4,8 @@ import { PointerInput } from "./PointerInput.js";
 
 const CAMERA_MOVEMENT_DEADBAND_MIN_PX = 28;
 const CAMERA_MOVEMENT_DEADBAND_RATIO = 0.035;
+const SENSOR_STILL_SPEED_MPS = 0.11;
+const SENSOR_STILL_SMOOTHING = 0.2;
 
 export class InputManager {
   constructor(canvas, videoElement, statusElement, sensorStatusElement) {
@@ -97,15 +99,30 @@ export class InputManager {
         const sourceNormX = Math.max(0, Math.min(1, sourceX));
         const normX = this.sensorMirrored ? 1 - sourceNormX : sourceNormX;
         const normY = 1 - Math.max(0, Math.min(1, sourceY));
-        const x = rect.left + normX * rect.width;
-        const y = rect.top + normY * rect.height;
+        const rawX = rect.left + normX * rect.width;
+        const rawY = rect.top + normY * rect.height;
         const id = `roomsense:ld2450:${track.slot}`;
         const previous = this.sensorPositions.get(id);
         const previousX = previous && this.sensorPositionsMirrored !== this.sensorMirrored
           ? 2 * rect.left + rect.width - previous.x
           : previous?.x;
+        const positionDelta = previous
+          ? Math.hypot(rawX - previousX, rawY - previous.y)
+          : 0;
+        const hasRadarSpeed = Number.isFinite(track.speed);
+        const isStill = hasRadarSpeed
+          ? track.speed < SENSOR_STILL_SPEED_MPS
+          : Boolean(previous && positionDelta <= 0.5);
+        const moved = providerChanged || !previous || (hasRadarSpeed
+          ? track.speed >= SENSOR_STILL_SPEED_MPS
+          : positionDelta > 0.5);
+        const x = previous && isStill
+          ? previousX + (rawX - previousX) * SENSOR_STILL_SMOOTHING
+          : rawX;
+        const y = previous && isStill
+          ? previous.y + (rawY - previous.y) * SENSOR_STILL_SMOOTHING
+          : rawY;
         const speed = previous ? Math.hypot(x - previousX, y - previous.y) : 0;
-        const moved = providerChanged || !previous || speed > 0.5;
 
         this.sensorPositions.set(id, { x, y });
         return {

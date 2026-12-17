@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { InputManager } from "../src/input/InputManager.js";
 
-function mapTrack(track) {
+function createInputManager() {
   const canvas = {
     addEventListener: () => {},
     getBoundingClientRect: () => ({ left: 10, top: 20, width: 200, height: 100 })
@@ -11,8 +11,18 @@ function mapTrack(track) {
   const input = new InputManager(canvas, null, null, null);
   input.pointer.read = () => ({ active: false });
   input.sensorEnabled = true;
-  input.sensor.read = () => ({ active: true, tracks: [track] });
+  let tracks = [];
+  input.sensor.read = () => ({ active: true, tracks });
   input.setSensorMirrored(false);
+  return {
+    input,
+    setTracks: nextTracks => { tracks = nextTracks; }
+  };
+}
+
+function mapTrack(track) {
+  const { input, setTracks } = createInputManager();
+  setTracks([track]);
   return input.update().visitors[0];
 }
 
@@ -28,4 +38,36 @@ test("falls back to room-normalized coordinates without projection data", () => 
 
   assert.equal(visitor.x, 170);
   assert.equal(visitor.y, 100);
+});
+
+test("treats speeds below 0.11 m/s as still and smooths only those positions", () => {
+  const { input, setTracks } = createInputManager();
+
+  setTracks([{ slot: 0, nx: 0.5, ny: 0.5, px: 0.5, py: 0.5, speed: 0.1 }]);
+  input.update();
+
+  setTracks([{ slot: 0, nx: 0.5, ny: 0.5, px: 0.6, py: 0.5, speed: 0.1 }]);
+  const stillVisitor = input.update().visitors[0];
+
+  assert.equal(stillVisitor.moved, false);
+  assert.equal(stillVisitor.x, 114);
+
+  setTracks([{ slot: 0, nx: 0.5, ny: 0.5, px: 0.7, py: 0.5, speed: 0.11 }]);
+  const movingVisitor = input.update().visitors[0];
+
+  assert.equal(movingVisitor.moved, true);
+  assert.equal(movingVisitor.x, 150);
+});
+
+test("keeps position-delta movement detection when radar speed is unavailable", () => {
+  const { input, setTracks } = createInputManager();
+
+  setTracks([{ slot: 0, nx: 0.5, ny: 0.5 }]);
+  input.update();
+
+  setTracks([{ slot: 0, nx: 0.51, ny: 0.5 }]);
+  const visitor = input.update().visitors[0];
+
+  assert.equal(visitor.moved, true);
+  assert.equal(visitor.x, 112);
 });
