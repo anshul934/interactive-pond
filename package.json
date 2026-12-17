@@ -1,0 +1,66 @@
+{
+  "name": "roomsense-pond-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "author": "RoomSense",
+  "description": "Pond Simulation desktop application with RoomSense support",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "build:backend": "node desktop/build-backend.mjs",
+    "dist": "npm run build:backend && electron-builder",
+    "dist:win": "npm run build:backend && electron-builder --win nsis",
+    "dist:mac": "npm run build:backend && electron-builder --mac dmg",
+    "dist:linux": "npm run build:backend && electron-builder --linux AppImage"
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.roomsense.pond",
+    "productName": "Pond Simulation",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop/main.cjs",
+      "desktop/preload.cjs",
+      "desktop/setup.html",
+      "serene_webgl_koi_pond_simulation.html",
+      "src/**/*",
+      "!src/**/*.code-workspace",
+      "vendor/three/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "desktop/packaged/pyinstaller-dist/RoomSense",
+        "to": "roomsense"
+      },
+      {
+        "from": "desktop/packaged/default-config.json",
+        "to": "default-config.json"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "mac": { "target": ["dmg"] },
+    "linux": { "target": ["AppImage"] }
+  },
+  "allowScripts": {
+    "electron-winstaller@5.4.0": true
+  }
+}

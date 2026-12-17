@@ -8,14 +8,14 @@ const SENSOR_STILL_SPEED_MPS = 0.11;
 const SENSOR_STILL_SMOOTHING = 0.2;
 
 export class InputManager {
-  constructor(canvas, videoElement, statusElement, sensorStatusElement) {
+  constructor(canvas, videoElement, statusElement, sensorStatusElement, sensorUrl) {
     this.canvas = canvas;
     this.videoElement = videoElement;
     this.statusElement = statusElement;
     this.pointer = new PointerInput(canvas);
     this.camera = null;
     this.cameraEnabled = false;
-    this.sensor = new Ld2450SensorInput(sensorStatusElement);
+    this.sensor = new Ld2450SensorInput(sensorStatusElement, sensorUrl);
     this.sensorEnabled = false;
     this.sensorMirrored = true;
     this.sensorPositionsMirrored = true;

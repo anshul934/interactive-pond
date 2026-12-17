@@ -46,6 +46,30 @@ Camera tracking loads MediaPipe resources when camera mode is enabled, so camera
 
 The pond requires WebGL. If Chrome reports that WebGL is unavailable, check `chrome://settings/system` for **Use graphics acceleration when available**, relaunch Chrome, and review `chrome://gpu`. If WebGL remains disabled, the browser may be blocked by policy or a graphics-driver issue.
 
+## Desktop application
+
+The Pond Simulation desktop app opens a setup window first. Edit the radar
+connection there, run either RoomSense calibration from its guided prompt, and
+start the pond on the selected display. The pond opens fullscreen without
+overlays; press `F11` to toggle fullscreen, `Escape` to leave it, use the
+native title bar to move or control the window, and press `C` to open the existing pond control
+panel in a separate window. Active-area and projection calibration are separate
+steps; projection calibration does not enable the active-area filter.
+
+Build a Windows x64 installer from this folder with the matching RoomSense
+repository beside it:
+
+```powershell
+npm ci
+$env:ROOMSENSE_DIR = 'C:\path\to\roomsense'
+npm run dist:win
+```
+
+The installer is written to `release/`. Build for macOS or Linux on that OS
+with `npm run dist:mac` or `npm run dist:linux`; PyInstaller and Electron
+produce platform-specific applications. User configuration is stored in the
+operating system's application-data folder, not in the installation.
+
 ## Interacting with the Pond
 
 - **Pointer or touch:** Move over the pond to interact. Click or tap to perform the selected action.

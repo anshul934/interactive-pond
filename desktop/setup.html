@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pond Simulation Setup</title>
+  <style>
+    :root { color-scheme: dark; font: 15px "Segoe UI", sans-serif; background: #071820; color: #e2e8f0; }
+    * { box-sizing: border-box; }
+    body { max-width: 820px; margin: 0 auto; padding: 28px; }
+    h1 { margin: 0 0 6px; color: #a5f3fc; font-size: 28px; }
+    p { color: #aab8c5; line-height: 1.5; }
+    section { margin: 20px 0; padding: 18px; border: 1px solid #24404c; border-radius: 12px; background: #0c202a; }
+    h2 { margin: 0 0 14px; font-size: 17px; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    label { display: grid; gap: 5px; color: #b7c8d3; font-size: 13px; }
+    input, select { width: 100%; padding: 9px; color: #f1f5f9; background: #071820; border: 1px solid #31515e; border-radius: 6px; }
+    .check { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+    .check input { width: auto; }
+    button { padding: 10px 14px; color: #e6fbff; background: #155e75; border: 0; border-radius: 7px; cursor: pointer; font-weight: 600; }
+    button.secondary { background: #263d49; }
+    button:disabled { opacity: .5; cursor: wait; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+    #status { min-height: 22px; color: #67e8f9; }
+    #console { width: 100%; height: 150px; padding: 10px; resize: vertical; color: #baf7da; background: #02090c; border: 1px solid #31515e; border-radius: 6px; }
+    #calibrationInput { margin-top: 8px; }
+    small { color: #93a8b5; }
+    @media (max-width: 620px) { body { padding: 16px; } .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>Pond Simulation</h1>
+  <p>Configure the radar connection, calibrate the tracked area or projection as needed, then open the pond on a selected display. The pond opens clean and fullscreen; press <b>F11</b> to toggle fullscreen and <b>C</b> for the existing pond control panel.</p>
+  <p><small>Radar mounting position and facing are preserved from the saved configuration. Projection calibration assumes those settings match the physical mount.</small></p>
+  <div id="status" role="status">Loading configuration…</div>
+
+  <section>
+    <h2>Radar setup</h2>
+    <div class="grid">
+      <label>Radar TCP host<input id="host" autocomplete="off"></label>
+      <label>TCP port<input id="port" type="number" min="1" max="65535"></label>
+      <label>Open pond on display<select id="display"></select></label>
+    </div>
+    <label class="check"><input id="flipX" type="checkbox"> Flip radar X axis</label>
+    <div class="actions">
+      <button id="save">Save configuration</button>
+      <button id="start">Start / open pond fullscreen</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Calibration</h2>
+    <p>Active-area calibration filters which radar positions are tracked. Projection calibration maps room positions onto the projected floor; it does not calibrate or enable the active area. Run them separately when you need both. Follow the guided prompts below and press Enter after each response.</p>
+    <div class="actions">
+      <button class="secondary" data-calibrate="--calibrate">Calibrate active area</button>
+      <button class="secondary" data-calibrate="--calibrate-projection">Calibrate projection</button>
+    </div>
+    <textarea id="console" readonly aria-label="Calibration instructions"></textarea>
+    <input id="calibrationInput" placeholder="Type a calibration response, then press Enter" disabled>
+  </section>
+
+  <script>
+    const api = window.desktopApp;
+    const status = document.getElementById("status");
+    const field = id => document.getElementById(id);
+    function showError(error) {
+      status.textContent = error.message || String(error);
+      status.style.color = "#fca5a5";
+    }
+    async function loadConfig() {
+      try {
+        const [config, displays] = await Promise.all([api.loadConfig(), api.displays()]);
+        const radar = config.radars[0];
+        field("host").value = radar.tcp_host;
+        field("port").value = radar.tcp_port;
+        field("flipX").checked = radar.flip_x;
+        field("display").replaceChildren(...displays.map(display => {
+          const option = document.createElement("option");
+          option.value = display.index;
+          option.textContent = display.label;
+          return option;
+        }));
+        status.textContent = `Ready · Config: ${config.radars.length} radar(s) · projection ${config.projection.enabled ? "enabled" : "not calibrated"}`;
+        status.style.color = "#67e8f9";
+      } catch (error) { showError(error); }
+    }
+    async function saveConfig() {
+      const values = {
+        host: field("host").value,
+        port: field("port").value,
+        flipX: field("flipX").checked
+      };
+      await api.saveConfig(values);
+      status.textContent = "Configuration saved.";
+      status.style.color = "#67e8f9";
+    }
+    field("save").addEventListener("click", async () => {
+      try { await saveConfig(); } catch (error) { showError(error); }
+    });
+    field("start").addEventListener("click", async () => {
+      const button = field("start");
+      button.disabled = true;
+      try {
+        await saveConfig();
+        status.textContent = "Starting RoomSense…";
+        await api.startPond(Number(field("display").value));
+        status.textContent = "Pond running fullscreen. Press C in the pond window for its control panel.";
+      } catch (error) { showError(error); }
+      finally { button.disabled = false; }
+    });
+    document.querySelectorAll("[data-calibrate]").forEach(button => {
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        field("calibrationInput").disabled = false;
+        field("console").value = "";
+        try {
+          await saveConfig();
+          status.textContent = "Calibration started. Follow the prompts below.";
+          await api.calibrate(button.dataset.calibrate);
+        } catch (error) {
+          showError(error);
+          button.disabled = false;
+          field("calibrationInput").disabled = true;
+        }
+      });
+    });
+    field("calibrationInput").addEventListener("keydown", event => {
+      if (event.key !== "Enter") return;
+      api.sendCalibrationInput(event.currentTarget.value);
+      event.currentTarget.value = "";
+    });
+    api.onCalibrationOutput(text => {
+      const consoleOutput = field("console");
+      consoleOutput.value += text;
+      consoleOutput.scrollTop = consoleOutput.scrollHeight;
+    });
+    api.onCalibrationFinished(result => {
+      field("calibrationInput").disabled = true;
+      document.querySelectorAll("[data-calibrate]").forEach(button => { button.disabled = false; });
+      status.textContent = result.success ? "Calibration finished. Review and save the config if prompted." : "Calibration ended with an error; see output above.";
+      loadConfig();
+    });
+    loadConfig();
+  </script>
+</body>
+</html>

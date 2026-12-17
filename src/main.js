@@ -15,13 +15,16 @@ const controlsElements = {
   radarPreview: document.querySelector(".radar-preview"),
   cameraPreview: document.getElementById("cameraPreview")
 };
+const desktopMode = new URLSearchParams(window.location.search).has("desktop");
 const radarPreview = new RadarPreview(
   document.getElementById("radarPreviewCanvas"),
   document.getElementById("radarPreviewStatus")
 );
 const radarPreviewPanel = document.querySelector(".radar-preview");
-const input = new InputManager(canvas, cameraVideo, cameraStatus, sensorStatus);
+const roomsenseUrl = new URLSearchParams(window.location.search).get("roomsense") || undefined;
+const input = new InputManager(canvas, cameraVideo, cameraStatus, sensorStatus, roomsenseUrl);
 input.setSensorMirrored(mirrorSensorMovementToggle.checked);
+if (desktopMode) input.startSensor();
 let bindPondUI;
 let inputUIController;
 function bindInputControls(uiDocument) {
@@ -33,6 +36,16 @@ function bindInputControls(uiDocument) {
   const sensorButton = uiDocument.getElementById("sensorToggleBtn");
   const sensorIcon = uiDocument.getElementById("sensorToggleIcon");
   const mirrorToggle = uiDocument.getElementById("chkMirrorSensorMovement");
+
+  const setSensorButtonState = enabled => {
+    sensorButton.title = enabled ? "Disable LD2450 sensor input" : "Enable LD2450 sensor input";
+    sensorButton.setAttribute("aria-label", sensorButton.title);
+    sensorButton.classList.toggle("active", enabled);
+    sensorIcon.className = enabled
+      ? "fa-solid fa-tower-broadcast text-sm text-cyan-300"
+      : "fa-solid fa-tower-broadcast text-sm";
+  };
+  setSensorButtonState(input.sensorEnabled);
 
   mirrorToggle.addEventListener("change", () => {
     input.setSensorMirrored(mirrorToggle.checked);
@@ -83,18 +96,12 @@ function bindInputControls(uiDocument) {
   sensorButton.addEventListener("click", () => {
     if (input.sensorEnabled) {
       input.stopSensor();
-      sensorButton.title = "Enable LD2450 sensor input";
-      sensorButton.setAttribute("aria-label", "Enable LD2450 sensor input");
-      sensorButton.classList.remove("active");
-      sensorIcon.className = "fa-solid fa-tower-broadcast text-sm";
+      setSensorButtonState(false);
       return;
     }
 
     if (input.startSensor()) {
-      sensorButton.title = "Disable LD2450 sensor input";
-      sensorButton.setAttribute("aria-label", "Disable LD2450 sensor input");
-      sensorButton.classList.add("active");
-      sensorIcon.className = "fa-solid fa-tower-broadcast text-sm text-cyan-300";
+      setSensorButtonState(true);
     }
   }, { signal });
 }
@@ -202,7 +209,9 @@ document.addEventListener("keydown", event => {
   }
   openControlsTab();
 });
-window.addEventListener("load", openControlsTab, { once: true });
+if (!desktopMode) {
+  window.addEventListener("load", openControlsTab, { once: true });
+}
 
 const radarPreviewTimer = window.setInterval(() => {
   radarPreviewPanel.hidden = false;
